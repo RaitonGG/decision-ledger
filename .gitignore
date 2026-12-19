@@ -8,3 +8,5 @@ __pycache__/
 .decision-ledger.json
 deploy/.env
 .env
+build/
+dist/

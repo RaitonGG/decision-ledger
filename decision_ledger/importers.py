@@ -209,14 +209,14 @@ def _excerpt(text: str, focus: str, width: int = 700) -> str:
 
 def import_transcript(db, actor: core.Actor, project, data: bytes, *, kind: str = "auto", filename: str = "transcript",
                       local_path: str | None = None, include_assistant: bool = False, use_ai: bool = False, cfg=None,
-                      ai_extractor=None) -> dict:
+                      ai_extractor=None, max_bytes: int | None = None) -> dict:
     """Scan a transcript and add suggested decisions. Returns a summary.
 
     local_path is set only when the file stays on this machine (CLI imports); the source can
     then be re-verified later. Uploaded files are processed in memory and not kept.
     """
     core.require(db, actor, project, "import")
-    if len(data) > (cfg.max_upload_mb if cfg else 20) * 1024 * 1024:
+    if len(data) > (max_bytes or (cfg.max_upload_mb if cfg else 20) * 1024 * 1024):
         raise core.Invalid("The file is larger than the configured upload limit.")
     messages, info = parse(kind, data)
     kind = info["kind"]

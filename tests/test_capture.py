@@ -167,3 +167,16 @@ def test_v2_database_is_upgraded_with_capture_off(tmp_path):
     assert con.execute("SELECT auto_capture FROM projects WHERE slug='old'").fetchone()[0] == 0
     con.close()
 
+
+
+def test_capture_is_not_limited_by_the_browser_upload_size(folder, tmp_path, monkeypatch):
+    repo, dbp = folder
+    cli.main(["--db", dbp, "setup", "--agent", "claude"])
+    t = tmp_path / "big.jsonl"
+    shutil.copy(FIXTURES / "claude_code_session.jsonl", t)
+    with open(t, "a") as f:  # pad past a 1 MB upload limit with tool output lines
+        line = json.dumps({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "x" * 5000}]}})
+        f.write((line + "\n") * 300)
+    from decision_ledger import config
+    cfg = config.load(max_upload_mb=1)
+    assert integrations.capture_transcript(dbp, "shop-api", str(t), cfg=cfg)["status"] == "ok"

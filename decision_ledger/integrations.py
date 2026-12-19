@@ -206,7 +206,7 @@ def run_hook(agent: str, stdin_text: str, *, cfg=None) -> str:
 
 # ---------------------------------------------------------------- capture: suggestions from finished sessions
 
-MAX_CAPTURE_BYTES = 50 * 1024 * 1024
+MAX_CAPTURE_BYTES = 1024 * 1024 * 1024  # local transcripts of long sessions are often 100 MB or more
 
 
 def run_capture(agent: str, stdin_text: str, *, cfg=None, spawn=None) -> dict:
@@ -286,7 +286,8 @@ def capture_transcript(db_path: str, project_slug: str, transcript: str, *, org:
         sha = hashlib.sha256(data).hexdigest()
         if db.execute("SELECT 1 FROM imports WHERE project_id=? AND file_sha256=?", (p["id"], sha)).fetchone():
             return {"status": "unchanged"}
-        r = importers.import_transcript(db, actor, p, data, filename=path.name, local_path=str(path), cfg=cfg)
+        r = importers.import_transcript(db, actor, p, data, filename=path.name, local_path=str(path), cfg=cfg,
+                                        max_bytes=MAX_CAPTURE_BYTES)
         return {"status": "ok", "created": len(r["created"]), "messages": r["messages"]}
     finally:
         db.close()

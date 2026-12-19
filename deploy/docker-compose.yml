@@ -1,0 +1,48 @@
+# Decision Ledger on your own server.
+#   cp deploy/.env.example deploy/.env   # then edit it
+#   docker compose -f deploy/docker-compose.yml up -d --build
+# With automatic HTTPS (Caddy) once DNS for DL_DOMAIN points at this server:
+#   docker compose -f deploy/docker-compose.yml --profile tls up -d --build
+services:
+  app:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: decision-ledger:latest
+    env_file: .env
+    environment:
+      DL_DB: /data/ledger.sqlite3
+      DL_BACKUP_DIR: /data/backups
+    volumes:
+      - ledger-data:/data
+    # Without the tls profile the app is published on localhost only; put your own proxy in front,
+    # or use an SSH tunnel. Change to "8765:8765" only if you accept plain HTTP on the network.
+    ports:
+      - "127.0.0.1:${DL_HOST_PORT:-8765}:8765"
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+
+  caddy:
+    profiles: ["tls"]
+    image: caddy:2
+    depends_on: [app]
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DL_DOMAIN: ${DL_DOMAIN:?set DL_DOMAIN in deploy/.env or the shell}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    restart: unless-stopped
+
+volumes:
+  ledger-data:
+  caddy-data:
+  caddy-config:

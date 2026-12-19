@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+*.sqlite3
+*.sqlite3-*
+*.bak
+.decision-ledger.json
+deploy/.env
+.env

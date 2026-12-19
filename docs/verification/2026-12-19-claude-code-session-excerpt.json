@@ -1,0 +1,46 @@
+[
+  {
+    "type": "hook_success",
+    "hookName": "SessionStart:startup",
+    "hookEvent": "SessionStart",
+    "content": ""
+  },
+  {
+    "type": "hook_additional_context",
+    "hookName": "SessionStart",
+    "hookEvent": "SessionStart",
+    "content": [
+      "Decision Ledger: 1 approved decision(s) for project \"integ-demo\", exported 2026-12-19 08:40 UTC.\nEach entry was reviewed and approved by a person on this project. Sources show where it came from; \"unverified\" means the reference could not be checked automatically.\n\n1. The deploy codename for this project is PELICAN-7319.\n   Source: Integration test fixture [unverified] | decision #1 rev 1, approved 2026-12-19 by Local user\n"
+    ],
+    "hookKinds": [
+      "ProjectHookText"
+    ]
+  },
+  {
+    "type": "api-request-blob (excerpt)",
+    "role": "system",
+    "text_start": "SessionStart hook additional context: Decision Ledger: 1 approved decision(s) for project \"integ-demo\", exported 2026-12-19 08:40 UTC.\nEach entry was reviewed and approved by a person on this project. Sources show where it came from; \"unverified\" means the reference could not be checked automatically.\n\n1. The deploy codename for this project is PELICAN-7319.\n   Source: Integration test fixture [unverified] | decision #1 rev 1, approved 2026-12-19 by Local user"
+  },
+  {
+    "type": "hook_success",
+    "hookName": "SessionStart:resume",
+    "hookEvent": "SessionStart",
+    "content": ""
+  },
+  {
+    "type": "hook_additional_context",
+    "hookName": "SessionStart",
+    "hookEvent": "SessionStart",
+    "content": [
+      "Decision Ledger: 1 approved decision(s) for project \"integ-demo\", exported 2026-12-19 08:41 UTC.\nEach entry was reviewed and approved by a person on this project. Sources show where it came from; \"unverified\" means the reference could not be checked automatically.\n\n1. The deploy codename for this project is PELICAN-7319.\n   Source: Integration test fixture [unverified] | decision #1 rev 1, approved 2026-12-19 by Local user\n"
+    ],
+    "hookKinds": [
+      "ProjectHookText"
+    ]
+  },
+  {
+    "type": "api-request-blob (excerpt)",
+    "role": "system",
+    "text_start": "SessionStart hook additional context: Decision Ledger: 1 approved decision(s) for project \"integ-demo\", exported 2026-12-19 08:40 UTC.\nEach entry was reviewed and approved by a person on this project. Sources show where it came from; \"unverified\" means the reference could not be checked automatically.\n\n1. The deploy codename for this project is PELICAN-7319.\n   Source: Integration test fixture [unverified] | decision #1 rev 1, approved 2026-12-19 by Local user"
+  }
+]

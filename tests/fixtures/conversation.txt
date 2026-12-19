@@ -1,0 +1,8 @@
+User: Hi, quick question about the logo.
+
+Assistant: Sure.
+
+User: Decision: release notes are written in British English.
+We should keep them short.
+
+Assistant: Noted.

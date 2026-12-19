@@ -1,0 +1,535 @@
+# Decision Ledger
+
+Decision Ledger records the decisions behind a software project, keeps a link to where each was made, and asks a person to approve each one. Approved decisions are added to the context of Claude Code and Codex sessions.
+
+- Every decision has a source reference. The interface states whether that source could be checked.
+- **Only approved decisions are given to agents.** Editing an approved decision, or adding a source to it, sends it back to review. It is not given to agents again until someone approves the new revision.
+- Decisions can be found automatically in conversations **you choose** to import. Those come in as suggestions, which are kept separate from approved decisions.
+- Approved decisions are not a guarantee. An agent can still ignore or misread them.
+
+There are three editions, all built from this one codebase:
+
+| Edition | For | Accounts | Billing |
+|---|---|---|---|
+| `local` (default) | One person on one machine | A single built-in user, reached by a private sign-in link | None |
+| `selfhost` | A team on its own server, e.g. a Hostinger VPS | Accounts, invitations, project roles | None. It never needs our subscription. |
+| `hosted` | A team service run by the owner | Sign-up, organizations, project roles | Optional Stripe subscription. It is off unless configured. |
+
+> **License: none has been chosen yet.** This repository had no license file, and I have not added one. The owner must pick one (for example MIT, Apache-2.0 or AGPL-3.0) before the code is published as open source. Until then, nobody else has permission to use or redistribute it.
+
+---
+
+## Contents
+
+1. [Quick start (local)](#quick-start-local)
+2. [Using the ledger](#using-the-ledger)
+3. [Claude Code and Codex](#claude-code-and-codex)
+4. [Importing conversations and finding decisions](#importing-conversations-and-finding-decisions)
+5. [Self-hosting (Docker, Hostinger)](#self-hosting-docker-hostinger)
+6. [Hosted team edition and billing](#hosted-team-edition-and-billing)
+7. [Configuration reference](#configuration-reference)
+8. [Backup, restore and updates](#backup-restore-and-updates)
+9. [Upgrading from the v1 prototype](#upgrading-from-the-v1-prototype)
+10. [Architecture](#architecture)
+11. [Security and privacy](#security-and-privacy)
+12. [Operating costs and unknowns](#operating-costs-and-unknowns)
+13. [Tests](#tests)
+14. [What is verified and what is not](#what-is-verified-and-what-is-not)
+
+---
+
+## Quick start (local)
+
+You need Python 3.10 or newer (tested on 3.13). The core has no dependencies.
+
+```bash
+pip install .                # or: pip install ".[server]" for the faster waitress server
+```
+
+```bash
+decision-ledger serve --open
+```
+
+The server listens on `127.0.0.1:8765` only. It prints a private sign-in link that works only while that process runs. Requests that arrive with a different `Host` header are refused, which blocks DNS-rebinding attacks.
+
+The ledger is kept in `~/.local/share/decision-ledger/ledger.sqlite3`. To use another path, set `DL_DB` or pass `--db`.
+
+Everything in the web interface is also available on the command line:
+
+```bash
+decision-ledger init-project "Checkout service"
+decision-ledger --project checkout-service add "Use PostgreSQL 16 for the main database" --source "Kickoff call 2026-12-10"
+decision-ledger --project checkout-service list --status pending
+decision-ledger --project checkout-service approve 1
+decision-ledger --project checkout-service export --format markdown
+```
+
+Run `decision-ledger --help` to see every command. Running `python -m decision_ledger` does the same thing.
+
+## Using the ledger
+
+**Projects.** Each project has its own decisions, members, retention setting and AI setting.
+
+**Decision states:**
+
+| State | Meaning | Given to agents? |
+|---|---|---|
+| Suggested | Found by an import; nobody has reviewed it | No |
+| Pending | Added by hand, or edited since it was approved | No |
+| Approved | A person approved this exact revision | **Yes** |
+| Rejected | Reviewed and turned down | No |
+| Archived (flag) | Hidden from the active lists | No, even if approved |
+
+- **Actions:** create, review, approve, edit, reject, search (text, sources and excerpts), archive and unarchive, delete (permanent, after a confirmation page). The same actions exist in the web interface and the CLI.
+- **History:** every change is kept as a revision, with who made it and when.
+- **Optional second reviewer:** a project setting can require that the person who approves a decision is not its last editor.
+
+**Sources.** Every decision needs at least one source reference. Each source has one of four verification states:
+
+- **Verified:** the referenced line of a local transcript still contains the same message. This is checked by comparing a SHA-256 hash.
+- **Changed:** the file is there, but that message is different now.
+- **Unavailable:** the file is gone or can't be read.
+- **Unverified:** the source was typed by hand, uploaded through the browser, or migrated from v1. These can't be checked automatically, and the interface says so.
+
+Use **Re-check source** to run the check again.
+
+**Roles.** Organization roles are owner, admin and member. Project roles:
+
+| Role | Can |
+|---|---|
+| Viewer | Read |
+| Contributor | Add and edit; changes go to review |
+| Reviewer | Approve and reject |
+| Maintainer | Manage settings and members |
+
+Organization owners and admins act as maintainers on every project.
+
+## Claude Code and Codex
+
+Both agents support a **`SessionStart` hook**: a command the agent runs when a session starts, whose output it adds to the model's context. Decision Ledger uses only that documented mechanism.
+
+```bash
+cd /path/to/your/repo
+decision-ledger link checkout-service                     # writes .decision-ledger.json
+decision-ledger install claude --scope project            # .claude/settings.json
+decision-ledger install codex  --scope user               # $CODEX_HOME/hooks.json (~/.codex/hooks.json)
+```
+
+The hook prints the approved decisions of the linked project:
+
+- **Claude Code:** as `hookSpecificOutput.additionalContext`.
+- **Codex:** as `additionalContext`, with `additionalContextLimit: 4000`.
+
+The hook never fails a session. If the ledger can't be read, it adds nothing and writes the reason to `~/.cache/decision-ledger/hook-log.jsonl`.
+
+### When decisions are supplied
+
+| Moment | Claude Code | Codex |
+|---|---|---|
+| New session | `SessionStart` with source `startup` | `SessionStart` with source `startup` |
+| Resume | `resume` | `resume` |
+| `/clear` | `clear` | `clear` |
+| **After compaction** | `compact` | `compact` |
+
+The hook entry has no matcher, so it runs for all of these.
+
+### Limits and documented requirements
+
+- **Claude Code:**
+  - Hooks in `.claude/settings.json` may need to be reviewed in `/hooks` before they run.
+  - `additionalContext` is capped at 10,000 characters. Decision Ledger keeps its text under 9,500 characters and states how many approved decisions it left out.
+- **Codex:**
+  - Hooks that are not admin-managed must be reviewed and trusted in `/hooks` before they run. Trust is tied to the hook's hash.
+  - Project hooks in `.codex/hooks.json` load only in projects you have marked as trusted.
+  - The user-level `$CODEX_HOME/hooks.json` is the simplest setup.
+  - The default context limit is 2,500 tokens. Decision Ledger sets 4,000.
+  - Codex ignores the output of the `PreCompact`/`PostCompact` events, so the post-compaction path is `SessionStart` with `compact`.
+- **Windows:** the hook command `PYTHONPATH=… python -m decision_ledger hook …` uses POSIX shell syntax and has not been tested on Windows. If you install the package with pip, the `PYTHONPATH` prefix is left out.
+
+### Without hooks (manual reload)
+
+```bash
+decision-ledger --project checkout-service context              # print the exact text the hook would send
+decision-ledger --project checkout-service write-context AGENTS.md   # or CLAUDE.md: a managed block between markers
+decision-ledger --project checkout-service export --format markdown
+```
+
+The **Connect agents** page in the web interface shows the setup steps, an exact preview of the context and its size, and export downloads.
+
+### Team server
+
+To give agents the shared approved decisions from a self-hosted or hosted server:
+
+1. Create a **read-only token** on the project's Connect agents page.
+2. Run:
+
+```bash
+decision-ledger login --server https://ledger.example.com      # stores the token with chmod 600
+decision-ledger link checkout-service --server https://ledger.example.com
+decision-ledger install claude --scope project
+```
+
+The hook fetches `GET /api/v1/projects/<slug>/context` and caches the last good answer. `decision-ledger sync push` sends local decisions to the server; they arrive there as **pending**, not approved.
+
+## Importing conversations and finding decisions
+
+Only files you explicitly choose are read. Nothing is uploaded or scanned in the background.
+
+```bash
+decision-ledger transcripts                         # list local Claude Code / Codex transcripts (read only)
+decision-ledger --project checkout-service import ~/.claude/projects/<dir>/<session>.jsonl
+```
+
+In the web interface, use **Import conversation** to upload a file.
+
+**Formats:**
+
+- Claude Code session JSONL
+- Codex rollout JSONL
+- Plain text with `User:` / `Assistant:` lines
+
+**What the parser skips:** tool output, system reminders, sidechains, `AGENTS.md` and environment messages. By default only your own messages are scanned; add `--include-assistant` to scan the agent's messages too.
+
+**Finding decisions without an AI account.** By default the parser uses pattern matching, which needs no account. It looks for phrasing such as "we decided…", "from now on…", "never…" or "use X instead of Y". Each match becomes a **suggestion** with:
+
+- a redacted excerpt
+- a reference: file name, line, role, message id, session id and the file's hash
+
+Suggestions are never given to agents until a person approves them.
+
+**Redaction before storage.** These are replaced with `[REDACTED:…]` in excerpts and decision text:
+
+- API keys and tokens (Anthropic, OpenAI, Stripe, GitHub, AWS, Slack, JWTs, bearer tokens, `password=` values)
+- private key blocks
+- card numbers (Luhn-checked)
+- email addresses
+
+**AI suggestions (optional).** To send a conversation to Anthropic's API, all three of these must be on:
+
+1. the operator sets `DL_AI_ENABLED=1` and provides `ANTHROPIC_API_KEY`;
+2. an organization owner records consent on the Organization page;
+3. the project enables AI in its settings.
+
+Messages are redacted before they are sent. The model used is `claude-opus-5-5`, and it can be changed with `DL_AI_MODEL`. Set `DL_DISABLE_AI=1` to turn AI off everywhere, whatever the other settings say.
+
+## Self-hosting (Docker, Hostinger)
+
+The self-hosted edition works without any subscription or billing configuration.
+
+### Any Docker host
+
+```bash
+cp deploy/.env.example deploy/.env      # edit: DL_BASE_URL, DL_DOMAIN, optionally DL_SETUP_TOKEN
+docker compose -f deploy/docker-compose.yml up -d --build
+docker compose -f deploy/docker-compose.yml logs app      # shows the setup token if you did not set one
+```
+
+Without the TLS profile, the app is published on `127.0.0.1:${DL_HOST_PORT:-8765}` only. Use an SSH tunnel or your own reverse proxy to reach it.
+
+For automatic HTTPS with Caddy and Let's Encrypt:
+
+1. Point a DNS record for `DL_DOMAIN` at the server.
+2. Open ports 80 and 443.
+3. Start with the TLS profile:
+
+```bash
+docker compose -f deploy/docker-compose.yml --profile tls up -d --build
+```
+
+Then open `https://<your domain>/setup`, enter the setup token, and create the first administrator. Add teammates from **Organization → Invite someone**. That creates an invitation link for you to send; the server sends no email.
+
+**How the container runs:**
+
+- as an unprivileged user (uid 10001), with a read-only root filesystem
+- with all capabilities dropped and `no-new-privileges` set
+- with a health check on `/healthz`
+- with data, including automatic backups in `/data/backups`, in the `ledger-data` volume
+
+### Hostinger VPS
+
+These are generic Docker-on-VPS steps. I have not run them on a Hostinger account, and Hostinger's control panel may differ.
+
+1. Choose a VPS plan running Ubuntu, or Hostinger's Docker template if one is offered. 1 vCPU and 1–2 GB of RAM is plenty for a small team.
+2. Connect with SSH. Install Docker Engine and the compose plugin if they are missing, using Docker's official instructions for Ubuntu.
+3. Copy this repository to the server with `git clone` or `scp`.
+4. Create a DNS `A` record for your domain pointing at the VPS IP. In the VPS firewall, allow ports 22, 80 and 443.
+5. Follow "Any Docker host" above, using `--profile tls`.
+
+The `/self-hosting` page can show an **optional Hostinger affiliate link**:
+
+- It appears only when `DL_HOSTINGER_AFFILIATE_URL` is set to an `https://` URL. **It is unset by default.**
+- The page shows a disclosure from `DL_AFFILIATE_DISCLOSURE` and says Decision Ledger is not affiliated with Hostinger.
+- No partnership or commission is claimed. The owner must supply a real link, and confirm any affiliate relationship, before setting it.
+
+### Without Docker
+
+```bash
+pip install ".[server]"
+DL_EDITION=selfhost DL_DB=/srv/ledger/ledger.sqlite3 DL_BASE_URL=https://ledger.example.com \
+  DL_SECURE_COOKIES=1 DL_TRUST_PROXY=1 decision-ledger serve --port 8765
+```
+
+Run it under systemd, behind a TLS reverse proxy.
+
+## Hosted team edition and billing
+
+Set `DL_EDITION=hosted` and `DL_ALLOW_SIGNUP=1`. Each person who signs up gets their own organization, and organizations are isolated from each other. See [Security and privacy](#security-and-privacy).
+
+**Billing is optional and off by default.** To turn it on (test mode):
+
+```bash
+DL_BILLING_PROVIDER=stripe
+DL_STRIPE_SECRET_KEY=sk_test_...
+DL_STRIPE_WEBHOOK_SECRET=whsec_...
+DL_STRIPE_PRICE_ID=price_...
+```
+
+**What billing does:**
+
+- **Checkout:** Stripe Checkout in subscription mode, with an idempotency key on the request.
+- **Cancellation:** at the end of the billing period, and it can be resumed.
+- **Webhooks** at `POST /webhooks/stripe`:
+  - Checked by HMAC-SHA256 signature, with a 5-minute tolerance.
+  - Processed once per event id, so duplicates are ignored.
+  - Handled events: `checkout.session.completed`, `customer.subscription.*` and `invoice.payment_failed`.
+  - An event can only change the organization it names.
+- **Live safety:** live keys (`sk_live_`) and live-mode events are refused unless `DL_BILLING_ALLOW_LIVE=1` is set.
+- **Free plan limits:** `DL_FREE_MAX_PROJECTS` and `DL_FREE_MAX_MEMBERS`. These apply only when billing is configured.
+
+The local and self-hosted editions never load billing. Setting `DL_BILLING_PROVIDER` in those editions is an error.
+
+**Not done here:** no Stripe account, keys or price exist for this project. Billing has been tested only with signed test webhooks and the code's test-mode paths. No real Stripe API call was made and no charge was created.
+
+## Configuration reference
+
+All settings are environment variables. `deploy/.env.example` has a commented copy with no secrets in it.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `DL_EDITION` | `local` | `local`, `selfhost` or `hosted` |
+| `DL_DB` | `~/.local/share/decision-ledger/ledger.sqlite3` | SQLite database path |
+| `DL_HOST` / `DL_PORT` | `127.0.0.1` (local) or `0.0.0.0` / `8765` | Listen address |
+| `DL_BASE_URL` | – | Public URL, used for links and the Origin check |
+| `DL_SECURE_COOKIES` | `0` | Set to `1` behind HTTPS |
+| `DL_TRUST_PROXY` | `0` | Trust `X-Forwarded-*` headers. Only enable this behind your own proxy. |
+| `DL_SETUP_TOKEN` | random, printed at start | Token required by `/setup` |
+| `DL_ALLOW_SIGNUP` | `0` | Open sign-up (hosted edition) |
+| `DL_AI_ENABLED`, `DL_DISABLE_AI`, `DL_AI_MODEL`, `ANTHROPIC_API_KEY` | off | Optional AI suggestions |
+| `DL_BILLING_PROVIDER`, `DL_STRIPE_*`, `DL_BILLING_ALLOW_LIVE` | off | Optional billing (hosted edition) |
+| `DL_FREE_MAX_PROJECTS`, `DL_FREE_MAX_MEMBERS` | – | Free plan limits when billing is on |
+| `DL_BACKUP_DIR`, `DL_BACKUP_INTERVAL_HOURS`, `DL_BACKUP_KEEP` | –, off, 14 | Automatic backups |
+| `DL_HOSTINGER_AFFILIATE_URL`, `DL_AFFILIATE_DISCLOSURE` | unset | Optional affiliate link |
+| `DECISION_LEDGER_TOKEN` | – | API token for hooks and sync with a team server |
+
+## Backup, restore and updates
+
+**Backups.** Each backup uses SQLite's online backup API, so it is consistent even while the server is running. It is then integrity-checked, saved with mode 600, and recorded with its SHA-256 hash.
+
+```bash
+decision-ledger backup                     # -> $DL_BACKUP_DIR or next to the database
+decision-ledger verify-backup FILE
+decision-ledger restore FILE               # asks first; saves the current database as *.before-restore-*.bak
+```
+
+**Docker.**
+
+```bash
+docker compose -f deploy/docker-compose.yml exec app decision-ledger backup
+docker compose -f deploy/docker-compose.yml exec app sh -c 'ls -l /data/backups'
+docker compose -f deploy/docker-compose.yml cp app:/data/backups/<file> ./      # keep a copy off the server
+docker compose -f deploy/docker-compose.yml exec app decision-ledger restore /data/backups/<file> --yes
+docker compose -f deploy/docker-compose.yml restart app
+```
+
+Set `DL_BACKUP_INTERVAL_HOURS=24` to take automatic backups; the newest `DL_BACKUP_KEEP` are kept. Admins can also see backups and start one from the **Admin** page.
+
+**Retention.** A project can delete unreviewed suggestions and rejected decisions after N days. Account deletion and organization deletion (with a JSON export first) are in the interface.
+
+**Updates.**
+
+```bash
+git pull                                                     # or copy the new release
+docker compose -f deploy/docker-compose.yml up -d --build    # data stays in the volume
+```
+
+Database schema changes run automatically at startup. Take a backup before updating.
+
+## Upgrading from the v1 prototype
+
+The original `ledger.py` is kept unchanged in [`legacy/ledger_v1.py`](legacy/ledger_v1.py), and its README is in [`legacy/README_v1.md`](legacy/README_v1.md). The `ledger.py` at the repository root is now a compatibility wrapper, so `python3 ledger.py add|list|approve|reject|delete|edit|export` keeps working on `.decision-ledger.sqlite3`.
+
+**What happens the first time v2 opens a v1 database:**
+
+1. A copy of the untouched file is saved as `<db>.pre-v2-<timestamp>.bak`.
+2. The database is upgraded in place, in a single transaction:
+   - every row is kept, with its id, text, source and status;
+   - the original table is kept as `legacy_v1_decisions`;
+   - only decisions that were approved in v1 are given to agents.
+3. The decisions go into a project named after the folder the database is in. You can rename it in **Settings**.
+
+On a self-hosted server, the first administrator becomes the owner of the migrated ledger.
+
+To copy a v1 file into a central ledger without changing the file:
+
+```bash
+decision-ledger --project shop migrate-legacy /path/to/.decision-ledger.sqlite3
+```
+
+## Architecture
+
+```
+decision_ledger/
+  db.py           SQLite schema v2, migrations, v1 upgrade, backup/restore
+  core.py         Rules: permissions, tenant scoping, review/approval, context rendering
+  importers.py    Transcript parsers, pattern-based detection, source verification
+  redact.py       Secret / personal data redaction
+  ai.py           Optional Anthropic API detection (consent-gated)
+  integrations.py Hook entry point, installers, link file, remote fetch, AGENTS.md/CLAUDE.md block
+  billing.py      Optional Stripe checkout/cancel, webhook verification, idempotent processing
+  auth.py         scrypt passwords, sessions, invitations, roles, throttling
+  cli.py          Command line
+  web/            WSGI app (server-rendered HTML, no JS framework), HTTP helpers, server, CSS/JS
+legacy/           Untouched v1 prototype
+deploy/           Dockerfile, docker-compose.yml, Caddyfile, .env.example
+tests/            pytest suites (unit, HTTP, browser, real agent CLIs)
+docs/verification Sanitised evidence from runs against the real Claude Code and Codex CLIs
+```
+
+**Design choices:**
+
+- **Runtime:** standard library only (WSGI, sqlite3, hashlib.scrypt). `waitress` and `anthropic` are optional extras.
+- **Storage:** one SQLite file in WAL mode. That is enough for a team server, though not for a large multi-region service.
+- **Tenant scoping:** every query goes through `core.py`, which checks organization and project scope. A request for another organization's data returns 404, not 403.
+
+## Security and privacy
+
+**Authentication and sessions:**
+
+- Passwords are hashed with scrypt and must be at least 10 characters.
+- Sign-in attempts are throttled.
+- Session tokens are stored only as SHA-256 hashes, in `HttpOnly; SameSite=Lax` cookies, which are also `Secure` when configured.
+- Every form is CSRF-protected, and the Origin header is checked.
+- Security headers include a strict CSP, `frame-ancestors 'none'` and `nosniff`.
+
+**Authorization:**
+
+- Every action checks the user's role on that project.
+- Tokens: API tokens are scoped to one project and to read or write, and only their SHA-256 hash is stored. Invitations expire after 7 days, can be used once, and can be locked to one email address.
+- The local edition binds to localhost only and checks the Host header.
+
+**Tenant isolation:**
+
+- Every table carries `org_id`.
+- Cross-tenant access is tested at the level of core functions, the HTTP routes and the API.
+- A billing webhook can't move a subscription to another organization.
+
+**Secrets:**
+
+- No secrets are stored in the repository.
+- `.env.example` contains placeholders only.
+- API credentials are saved with mode 600.
+- Server logs leave out query strings.
+- A setup token you configure yourself is never printed.
+
+**Conversation import:**
+
+- Only files you choose are read.
+- Uploads are size-limited and parsed as data, never executed.
+- Excerpts are redacted before they are stored.
+- For browser uploads only the reference is stored, not the file.
+
+**AI processing:** off by default, and it needs the three switches described in [Importing conversations](#importing-conversations-and-finding-decisions). `DL_DISABLE_AI=1` turns it off everywhere.
+
+**Assumptions:**
+
+- In a networked deployment, a TLS reverse proxy is in front of the app.
+- Whoever operates the server is trusted with the data.
+- An agent hook runs with the user's own permissions.
+- The SQLite file is protected by the host's file permissions.
+
+**What this is not:**
+
+- The data is not encrypted at rest. Use disk encryption if you need that.
+- There is no SSO or 2FA.
+- The software has not been audited for compliance with any standard.
+
+## Operating costs and unknowns
+
+| Item | Cost | Notes |
+|---|---|---|
+| Local edition | None | Runs on your machine |
+| Self-hosted server | Whatever your VPS costs | Use your provider's current prices. A small 1 vCPU / 1–2 GB VPS is enough. |
+| TLS certificate | None | Let's Encrypt via Caddy |
+| AI suggestions (optional) | Anthropic API usage | `claude-opus-5-5` is $4 per million input tokens and $20 per million output tokens. A 50,000-token transcript costs roughly $0.20–0.30 to scan. Off by default. |
+| Hosted billing (optional) | Stripe fees | Depend on the country and the Stripe account. See Stripe's pricing page. |
+| Email | None | No email is sent; invitation links are shared by hand |
+
+**Unknowns:**
+
+- Hostinger plan prices and template details.
+- Stripe fees for the owner's account.
+- Load beyond a single SQLite server.
+- Behaviour on Windows.
+- Whether a given model follows the supplied decisions.
+
+## Tests
+
+```bash
+uv venv && uv pip install -e ".[dev]"       # or: python -m venv .venv && pip install -e ".[dev]"
+python -m playwright install chromium       # once, for browser tests
+python -m pytest -q                         # everything
+python -m pytest -q -m "not browser and not integration"   # fast core suite
+DL_REAL_CODEX=1 python -m pytest -q tests/test_real_integrations.py   # also run the real Codex check
+```
+
+**What each suite covers:**
+
+| File | Covers |
+|---|---|
+| `test_rules.py` | Approval and injection rules, editing sends back to review, archive, the distinct-reviewer rule, context size limit |
+| `test_imports_sources.py` | Claude Code, Codex and text parsers; detection; redaction; source references and verification states; deduplication |
+| `test_migration_backup.py` | A real v1 database made by the original script; in-place migration; the v1 CLI after migration; legacy import; backup, verify and restore (including corrupt and foreign files); the first server admin taking over a migrated ledger |
+| `test_permissions_tenancy.py` | Roles, tenant isolation, tokens, invitations, last-owner protection, account deletion |
+| `test_billing.py` | Signature checks (valid, tampered, stale, multiple signatures), idempotency, cross-tenant protection, live-key guard, Checkout and cancel calls against a local fake Stripe API, billing independence of the other editions |
+| `test_integrations.py` | Hook output format for both agents, the installers merging existing settings, remote fetch and cache, managed AGENTS.md block |
+| `test_web.py` | A real HTTP server: security headers, setup token, CSRF and Origin, throttling, the review flow, upload import, tenant isolation over HTTP, API token scopes, local-edition protections, the webhook endpoint, the affiliate link, escaping |
+| `test_browser.py` | Chromium via Playwright: the desktop end-to-end workflow, the mobile layout (375×812, no horizontal scrolling, touch targets), a keyboard-only review (skip link, focus visible, Approve reachable), accessibility checks on every page the tests open (labels, landmarks, one h1, unique ids, `lang`), no console errors |
+| `test_real_integrations.py` | The real Claude Code CLI, in a throwaway config folder, injects only the approved decision. The real Codex CLI (opt-in) answers with the approved decision. |
+
+## What is verified and what is not
+
+Results on 2026-12-19, macOS (Apple silicon), Python 3.13:
+
+- **Automated tests:** `python -m pytest -q` gives **100 passed, 1 skipped**. The skipped test is the opt-in Codex check. Run with `DL_REAL_CODEX=1`, it passed too: **2 of 2** real-integration tests.
+- **Claude Code 2.1.353, real CLI:**
+  - The `SessionStart` hook ran for `startup` and `resume`.
+  - The session transcript records the hook's additional context, and the API request carried it as "SessionStart hook additional context: …".
+  - The pending decision was absent.
+  - The model call itself could not run from this environment because there was no Claude login, so no model answer was checked.
+  - The `compact` source follows Claude Code's documentation but **was not run end to end**. To check it yourself: in a linked project, start `claude`, run `/compact`, then ask about an approved decision. `hook-log.jsonl` will show `"source": "compact"`.
+- **Codex 0.178.0-alpha.5, real CLI, logged in:**
+  - The answer at startup used the approved decision.
+  - A resumed session with forced auto-compaction ran the hook with `resume` and then `compact`, and the answer after compaction still used it.
+  - The unapproved decision never appeared.
+  - These runs passed the hook for one invocation (`-c hooks…`, `--dangerously-bypass-hook-trust`). A normal setup needs the `/hooks` review step described above.
+  - The evidence is in [`docs/verification/`](docs/verification/).
+- **Docker 29.10:**
+  - The image builds.
+  - The container runs read-only, without root, with all capabilities dropped, and passes its health check.
+  - A v1 database placed in the volume was migrated. After setup over HTTP, the admin saw all v1 decisions, and only the approved one was in the agent preview.
+  - Backup, verify, restore and copying a backup out of the container worked.
+  - Replacing the container kept the data.
+  - The `docker compose` stack came up healthy. The `tls` profile was checked for valid configuration only; issuing a certificate needs a real domain.
+- **Not verified:**
+  - **Stripe:** no account or keys, so no live or test-mode API call was made. The webhook and Checkout code were tested against signed fixtures and a local fake API.
+  - **Anthropic API suggestions:** no API key in this environment, so `ai.py` has not been run against the live API.
+  - **Hostinger:** no account.
+  - **Windows.**
+  - **Hosted service:** nothing has been deployed. No hosted service is live and billing is not operational.
+
+**Decisions only the owner can make:**
+
+- Choose a license.
+- Provide Stripe test or live credentials and a price, and decide whether to charge at all.
+- Provide a real Hostinger affiliate link and confirm the affiliate relationship, or leave it unset.
+- Choose a domain and server for any hosted deployment.

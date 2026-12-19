@@ -1,0 +1,6 @@
+{"at": 1797669651, "agent": "claude", "source": "local", "cwd": "<tmp>/proj", "status": "ok", "count": 1}
+{"at": 1797669659, "agent": "claude", "source": "local", "cwd": "<tmp>/proj", "status": "ok", "count": 1}
+{"at": 1797669680, "agent": "claude", "source": "local", "cwd": "<tmp>/proj", "status": "ok", "count": 1}
+{"at": 1797669794, "agent": "codex", "source": "startup", "cwd": "<tmp>/proj", "status": "ok", "count": 1, "via": "local"}
+{"at": 1797669815, "agent": "codex", "source": "resume", "cwd": "<tmp>/proj", "status": "ok", "count": 1, "via": "local"}
+{"at": 1797669815, "agent": "codex", "source": "compact", "cwd": "<tmp>/proj", "status": "ok", "count": 1, "via": "local"}

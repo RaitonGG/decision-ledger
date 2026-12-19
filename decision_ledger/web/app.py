@@ -1052,7 +1052,10 @@ only administrator hooks), use one of these:</p>
                 action = ui.post_button("/org/billing/cancel", "Cancel subscription", csrf, cls="btn danger")
         else:
             action = (f'<p>Free plan: {self.cfg.free_max_projects} project(s), {self.cfg.free_max_members} member(s).</p>'
-                      + ui.post_button("/org/billing/checkout", "Subscribe", csrf, cls="btn primary"))
+                      + ui.post_button("/org/billing/checkout", "Subscribe monthly", csrf, cls="btn primary", extra={"interval": "month"})
+                      + (" " + ui.post_button("/org/billing/checkout", "Subscribe yearly", csrf, cls="btn", extra={"interval": "year"})
+                         if self.cfg.stripe_price_id_yearly else "")
+                      + '<p class="muted">The price and currency are shown on the Stripe payment page before you pay.</p>')
         body = ui.page_header("Billing", f"{mode} Provider: Stripe", crumbs=[("/org", "Organization")]) + flash
         body += f"""<div class="card stack"><p>Plan: <strong>{h(org['plan'])}</strong> · Status: {h(org['subscription_status'] or 'none')}</p>{action}
 <p class="muted">Payments are handled by Stripe Checkout. Decision Ledger never sees card details.</p></div>"""
@@ -1069,7 +1072,9 @@ only administrator hooks), use one of these:</p>
         prov = billing.provider(self.cfg)
         try:
             if action == "checkout":
-                url = prov.create_checkout(org, req.state["user"]["email"], self.cfg.base_url or f"{req.scheme}://{req.host}")
+                interval = req.form.get("interval", "month")
+                url = prov.create_checkout(org, req.state["user"]["email"], self.cfg.base_url or f"{req.scheme}://{req.host}",
+                                           interval=interval)
                 core.audit(self.db, a, "billing.checkout_started", "org", a.org_id)
                 if not url.startswith("https://"):
                     raise HTTPError(502, "The payment provider returned an unexpected checkout address.")

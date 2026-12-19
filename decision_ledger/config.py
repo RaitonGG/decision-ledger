@@ -43,6 +43,8 @@ class Config:
     stripe_secret_key: str = ""
     stripe_webhook_secret: str = ""
     stripe_price_id: str = ""
+    # Optional second price for yearly billing. When set, admins can choose monthly or yearly.
+    stripe_price_id_yearly: str = ""
     stripe_api_base: str = "https://api.stripe.com"
     billing_allow_live: bool = False
     free_max_projects: int = 1
@@ -104,6 +106,7 @@ def load(**overrides) -> Config:
         stripe_secret_key=e("DL_STRIPE_SECRET_KEY", ""),
         stripe_webhook_secret=e("DL_STRIPE_WEBHOOK_SECRET", ""),
         stripe_price_id=e("DL_STRIPE_PRICE_ID", ""),
+        stripe_price_id_yearly=e("DL_STRIPE_PRICE_ID_YEARLY", ""),
         stripe_api_base=e("DL_STRIPE_API_BASE", "https://api.stripe.com").rstrip("/"),
         billing_allow_live=_bool("DL_BILLING_ALLOW_LIVE"),
         free_max_projects=_int("DL_FREE_MAX_PROJECTS", 1),

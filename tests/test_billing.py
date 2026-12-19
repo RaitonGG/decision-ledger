@@ -201,3 +201,16 @@ def test_provider_errors_are_reported(db, org):
     o = db.execute("SELECT * FROM orgs WHERE id=?", (org,)).fetchone()
     with pytest.raises(billing.BillingError, match="Could not reach"):
         billing.Stripe(cfg).create_checkout(o, None, "https://x")
+
+
+def test_yearly_checkout_uses_the_yearly_price(db, org, fake_stripe):
+    o = db.execute("SELECT * FROM orgs WHERE id=?", (org,)).fetchone()
+    with pytest.raises(billing.BillingError, match="Yearly billing is not available"):
+        billing.Stripe(hosted(stripe_api_base=fake_stripe)).create_checkout(o, None, "https://x", interval="year")
+    prov = billing.Stripe(hosted(stripe_api_base=fake_stripe, stripe_price_id_yearly="price_test_year"))
+    with pytest.raises(billing.BillingError, match="Unknown billing interval"):
+        prov.create_checkout(o, None, "https://x", interval="week")
+    prov.create_checkout(o, None, "https://x", interval="year")
+    req = FakeStripe.requests[-1]
+    assert req["form"]["line_items[0][price]"] == ["price_test_year"]
+    assert "-year-" in req["headers"]["Idempotency-Key"]

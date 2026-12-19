@@ -282,12 +282,15 @@ Set `DL_EDITION=hosted` and `DL_ALLOW_SIGNUP=1`. Each person who signs up gets t
 DL_BILLING_PROVIDER=stripe
 DL_STRIPE_SECRET_KEY=sk_test_...
 DL_STRIPE_WEBHOOK_SECRET=whsec_...
-DL_STRIPE_PRICE_ID=price_...
+DL_STRIPE_PRICE_ID=price_...          # monthly price
+DL_STRIPE_PRICE_ID_YEARLY=price_...   # optional yearly price
 ```
+
+The amount and currency come from the Stripe prices, not from this code. The suggested pricing for the owner's hosted service is €9 a month or €90 a year per team.
 
 **What billing does:**
 
-- **Checkout:** Stripe Checkout in subscription mode, with an idempotency key on the request.
+- **Checkout:** Stripe Checkout in subscription mode, with an idempotency key on the request. Admins choose monthly or, if `DL_STRIPE_PRICE_ID_YEARLY` is set, yearly.
 - **Cancellation:** at the end of the billing period, and it can be resumed.
 - **Webhooks** at `POST /webhooks/stripe`:
   - Checked by HMAC-SHA256 signature, with a 5-minute tolerance.
@@ -523,7 +526,7 @@ Results on 2026-12-19, macOS (Apple silicon), Python 3.13:
   - Replacing the container kept the data.
   - The `docker compose` stack came up healthy. The `tls` profile was checked for valid configuration only; issuing a certificate needs a real domain.
 - **Not verified:**
-  - **Stripe:** no account or keys, so no live or test-mode API call was made. The webhook and Checkout code were tested against signed fixtures and a local fake API.
+  - **Stripe:** a Stripe test-mode (sandbox) account with the product and both euro prices now exists, but the app has not yet been run against it, because that needs a test secret key and a public webhook address. The webhook and Checkout code were tested against signed fixtures and a local fake API.
   - **Anthropic API suggestions:** no API key in this environment, so `ai.py` has not been run against the live API.
   - **Hostinger:** no account.
   - **Windows.**
@@ -531,7 +534,7 @@ Results on 2026-12-19, macOS (Apple silicon), Python 3.13:
 
 **Decisions only the owner can make:**
 
-- Provide Stripe test or live credentials and a price, and decide whether to charge at all.
+- Put the Stripe test keys into the server's `.env`, and later complete Stripe's live-account verification (identity and bank details) before taking real payments.
 - Provide a real Hostinger affiliate link and confirm the affiliate relationship, or leave it unset.
 - Choose a domain and server for any hosted deployment.
 

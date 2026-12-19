@@ -89,10 +89,18 @@ class Stripe:
         except urllib.error.URLError as e:
             raise BillingError(f"Could not reach Stripe: {e.reason}") from None
 
-    def create_checkout(self, org, user_email: str | None, base_url: str) -> str:
+    def create_checkout(self, org, user_email: str | None, base_url: str, interval: str = "month") -> str:
+        if interval == "year":
+            if not self.cfg.stripe_price_id_yearly:
+                raise BillingError("Yearly billing is not available on this server.")
+            price = self.cfg.stripe_price_id_yearly
+        elif interval == "month":
+            price = self.cfg.stripe_price_id
+        else:
+            raise BillingError("Unknown billing interval.")
         params = {
             "mode": "subscription",
-            "line_items[0][price]": self.cfg.stripe_price_id,
+            "line_items[0][price]": price,
             "line_items[0][quantity]": "1",
             "client_reference_id": str(org["id"]),
             "metadata[org_id]": str(org["id"]),
@@ -105,7 +113,7 @@ class Stripe:
         elif user_email:
             params["customer_email"] = user_email
         # One checkout per org per 10 minutes is idempotent at Stripe.
-        key = f"checkout-{org['id']}-{int(time.time() // 600)}"
+        key = f"checkout-{org['id']}-{interval}-{int(time.time() // 600)}"
         session = self._request("POST", "/v1/checkout/sessions", params, idempotency_key=key)
         return session["url"]
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hmac
 import json
+import urllib.parse
 import mimetypes
 import re
 import secrets
@@ -470,6 +471,18 @@ docker compose logs app  # shows the setup token if you did not set one</code></
             body += ui.empty_state("Nothing here", h(msg))
         else:
             items = []
+            reviewable = [r for r in rows if r["status"] in ("suggested", "pending") and not r["archived_at"]] if can_review else []
+            reviewable_ids = {r["id"] for r in reviewable}
+            if reviewable:
+                back = f"/p/{p['slug']}?view={view}" + (f"&q={urllib.parse.quote(q)}" if q else "")
+                all_ids = ",".join(str(r["id"]) for r in reviewable)
+                body += f"""<form id="bulk" method="post" action="/p/{h(p['slug'])}/bulk" class="bulkbar" aria-label="Review several at once">
+{ui.csrf_field(req.state['csrf'])}<input type="hidden" name="back" value="{h(back)}"><input type="hidden" name="shown" value="{h(all_ids)}">
+<label class="check"><input type="checkbox" data-select-all="bulk"> Select all</label> <span class="muted" data-selected-count aria-live="polite"></span>
+<button class="btn small ok" type="submit" name="action" value="approve">Approve selected</button>
+<button class="btn small" type="submit" name="action" value="reject">Reject selected</button>
+<button class="btn small ghost" type="submit" name="action" value="reject-shown" data-confirm="Reject all {len(reviewable)} shown? Rejected items are not suggested again, and you can still approve them later from the Rejected tab.">Reject all {len(reviewable)} shown</button>
+</form>"""
             for r in rows:
                 verifs = (r["verifications"] or "").split(",")
                 worst = next((v for v in ("changed", "unavailable", "unverifiable", "verified") if v in verifs), "unverifiable")
@@ -481,7 +494,9 @@ docker compose logs app  # shows the setup token if you did not set one</code></
                                            extra={"back": f"/p/{p['slug']}?view={view}"}, aria=f"Reject decision {r['id']}"))
                 origin = {"import_heuristic": "Detected in import", "import_ai": "AI suggestion", "legacy": "Migrated from v1",
                           "sync": "Synced", "manual": "Added by hand"}.get(r["origin"], r["origin"])
-                items.append(f"""<li class="dcard status-{h(r['status'])}">
+                sel = (f'<input class="dsel" type="checkbox" name="ids" value="{r["id"]}" form="bulk" aria-label="Select decision {r["id"]}">'
+                       if r["id"] in reviewable_ids else "")
+                items.append(f"""<li class="dcard status-{h(r['status'])}">{sel}
 <div class="dmain"><p class="dmeta">{ui.badge(r['status'])} {ui.injected_note(r)} {ui.verif_badge(worst)} <span class="muted">{h(origin)} · #{r['id']} rev {r['revision']} · updated {ui.day(r['updated_at'])}</span></p>
 <p class="dtext"><a href="/d/{r['id']}">{h(r['text'])}</a></p></div>
 <div class="dact">{acts}<a class="btn small ghost" href="/d/{r['id']}">Details<span class="sr-only"> for decision {r['id']}</span></a></div></li>""")
@@ -584,6 +599,37 @@ docker compose logs app  # shows the setup token if you did not set one</code></
     def _back(self, req, default: str) -> str:
         b = req.form.get("back", "")
         return b if b.startswith("/") and not b.startswith("//") else default
+
+    @route("POST", "/p/(?P<slug>[a-z0-9\\-]+)/bulk")
+    def decision_bulk(self, req, slug):
+        a = self.actor(req)
+        p = self._project(req, slug)
+        core.require(self.db, a, p, "review")
+        action = req.form.get("action", "")
+        raw = req.form.get("shown", "").split(",") if action == "reject-shown" else req.form_list("ids")
+        ids = [int(x) for x in raw if x.strip().isdigit()][:1000]
+        back = self._back(req, f"/p/{slug}")
+        if action not in ("approve", "reject", "reject-shown"):
+            raise HTTPError(400, "Unknown action.")
+        if not ids:
+            self.flash(req, "info", "Nothing selected.")
+            return redirect(back)
+        marks = ",".join("?" * len(ids))
+        valid = [r["id"] for r in self.db.execute(
+            f"SELECT id FROM decisions WHERE project_id=? AND id IN ({marks}) AND status IN ('suggested','pending') AND archived_at IS NULL",
+            (p["id"], *ids))]
+        done, failed = 0, []
+        for did in valid:
+            try:
+                core.review_decision(self.db, a, did, action == "approve", note="Reviewed in bulk")
+                done += 1
+            except core.LedgerError as e:
+                failed.append(f"#{did}: {e}")
+        verb = "approved — agents will receive them" if action == "approve" else "rejected"
+        self.flash(req, "ok", f"{done} decision(s) {verb}.")
+        if failed:
+            self.flash(req, "error", "Not changed: " + "; ".join(failed[:5]) + (" …" if len(failed) > 5 else ""))
+        return redirect(back)
 
     @route("POST", "/d/(?P<did>[0-9]+)/(?P<action>approve|reject)")
     def decision_review(self, req, did, action):

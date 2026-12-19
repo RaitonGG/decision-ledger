@@ -64,6 +64,13 @@ class Request:
             self._body = self.environ["wsgi.input"].read(n) if n else b""
         return self._body
 
+    def form_list(self, name: str) -> list[str]:
+        """All values of a repeated form field (e.g. several checked checkboxes)."""
+        if self.headers.get("content-type", "").startswith("application/x-www-form-urlencoded"):
+            return urllib.parse.parse_qs(self.body.decode("utf-8", "replace"), keep_blank_values=True).get(name, [])
+        v = self.form.get(name)
+        return v if isinstance(v, list) else ([v] if v else [])
+
     @property
     def form(self) -> dict:
         if self._form is None:

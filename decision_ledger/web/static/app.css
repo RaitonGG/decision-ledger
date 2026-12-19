@@ -149,3 +149,10 @@ th, td { text-align: left; padding: .5rem .4rem; border-bottom: 1px solid var(--
 main p, main li, main td, main th, main h1, main h2, main h3, main dd, main code, main a { overflow-wrap: anywhere; }
 table { max-width: 100%; }
 .tablewrap { overflow-x: auto; }
+
+/* Bulk review */
+.bulkbar { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: .75rem 0; padding: .5rem .75rem;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+.bulkbar .check { display: inline-flex; align-items: center; gap: .4rem; margin-right: auto; }
+.dsel { width: 1.15rem; height: 1.15rem; flex-shrink: 0; align-self: center; }
+@media (max-width: 640px) { .dcard .dsel { align-self: flex-start; } .bulkbar .check { width: 100%; } }

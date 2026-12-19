@@ -331,3 +331,38 @@ def test_capture_switch_in_project_settings_and_setup_command_on_agents_page(ser
     assert 'name="auto_capture" value="1" checked' in text
     st, text, _ = c.get("/p/potato/agents")
     assert 'decision-ledger setup --name "Potato"' in text and "Suggestions from finished sessions are on" in text
+
+
+def test_bulk_approve_and_reject_selected_and_reject_all_shown(server):
+    url, app = server(edition="local")
+    c = Client(url)
+    c.get(f"/local-login?token={app.local_login_token}")
+    c.get("/projects/new")
+    c.post("/projects/new", {"name": "Bulk"})
+    c.post("/projects/new", {"name": "Other"})
+    for i in range(5):
+        c.get("/p/bulk/new")
+        c.post("/p/bulk/new", {"text": f"Decision number {i} about the billing service", "source": "test"})
+    c.get("/p/other/new")
+    c.post("/p/other/new", {"text": "A decision in another project entirely", "source": "test"})
+    st, text, _ = c.get("/p/bulk")
+    assert 'id="bulk"' in text and text.count('name="ids"') == 5 and "Reject all 5 shown" in text
+    csrf = re.search(r'name="csrf" value="([^"]+)"', text).group(1)
+    ids = sorted(int(x) for x in re.findall(r'name="ids" value="(\d+)"', text))
+    other = 6
+    # Several values for "ids", including one from another project, which must be ignored.
+    body = urllib.parse.urlencode([("csrf", csrf), ("action", "approve"), ("back", "/p/bulk"),
+                                   ("ids", ids[0]), ("ids", ids[1]), ("ids", other)])
+    st, text, _ = c.req("POST", "/p/bulk/bulk", raw=body.encode(), headers={"Content-Type": "application/x-www-form-urlencoded"})
+    assert st == 200 and "2 decision(s) approved" in text
+    st, text, _ = c.get("/p/bulk?view=approved")
+    assert text.count("dcard") == 2
+    st, text, _ = c.get("/p/bulk")
+    csrf = re.search(r'name="csrf" value="([^"]+)"', text).group(1)
+    shown = re.search(r'name="shown" value="([^"]+)"', text).group(1)
+    assert len(shown.split(",")) == 3
+    st, text, _ = c.post("/p/bulk/bulk", {"csrf": csrf, "action": "reject-shown", "shown": shown + f",{other}", "back": "/p/bulk"})
+    assert "3 decision(s) rejected" in text, re.findall(r'class="flash[^"]*"[^>]*>([^<]*)', text)
+    assert "To review <span class=tabcount>0</span>" in text and "Rejected <span class=tabcount>3</span>" in text
+    st, text, _ = c.get("/p/other")
+    assert "A decision in another project entirely" in text and "status-pending" in text

@@ -206,3 +206,34 @@ def test_find_local_transcripts(tmp_path, monkeypatch):
     assert len(importers.find_local_transcripts(str(proj), "claude_code")) == 1
     found = importers.find_local_transcripts(str(proj), "codex")
     assert [f["path"].endswith("rollout-1.jsonl") for f in found] == [True]
+
+
+def test_filters_drop_vague_questions_complaints_and_keep_real_decisions():
+    from decision_ledger.importers import reject_reason
+    noise = ["Actually, just do not delete.", "Don't ask me anything.", "there should not even be an option anywhere.",
+             "But don't push that part, right?", "No, keep it.", "Don't do that again.",
+             "I never even asked you to copy the login, only the connections to the AI platforms.",
+             "they ask for a company email that i don't have", "I don't understand why you still show the API on the page.",
+             "100x pipeline.** Stages 0 Open → 1 Core → 2 Build → 3 Depth"]
+    keep = ["Never commit secrets.", "Always use pnpm, never npm.", "We will deploy on Fridays only.",
+            "Remember to run the migrations before deploying.", "Use PostgreSQL 16 for the main database from now on.",
+            "Plan descriptions must not show credit amounts."]
+    assert [s for s in noise if not reject_reason(s)] == []
+    assert [s for s in keep if reject_reason(s)] == []
+
+
+def test_compaction_summaries_pasted_documents_and_near_duplicates_are_skipped():
+    lines = [
+        {"type": "user", "uuid": "a", "message": {"role": "user", "content": "From now on we always use pnpm instead of npm."}},
+        {"type": "user", "uuid": "b", "isCompactSummary": True, "message": {"role": "user", "content":
+            "This session is being continued from a previous conversation. The user decided to never use Redis for caching."}},
+        {"type": "user", "uuid": "c", "message": {"role": "user", "content": "# Spec\n" + "\n".join(
+            f"- Rule {i}: the service must never call the payments API number {i} directly." for i in range(40))}},
+        {"type": "user", "uuid": "d", "message": {"role": "user", "content": "Remember: always use pnpm instead of npm."}},
+    ]
+    data = "\n".join(json.dumps(l) for l in lines).encode()
+    msgs, _ = importers.parse("claude_code", data)
+    assert [m.meta["uuid"] for m in msgs] == ["a", "c", "d"]  # the compaction summary is not the user's words
+    cands = importers.heuristic_candidates(msgs)
+    assert len(cands) == 1 and "pnpm instead of npm" in cands[0]["text"]  # one of the two near-duplicates
+    assert importers.heuristic_candidates(msgs, existing=["Always use pnpm instead of npm."]) == []

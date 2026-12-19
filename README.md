@@ -73,7 +73,7 @@ This one command:
 decision-ledger serve --open
 ```
 
-Approve the suggestions that are real decisions and reject the rest. Only approved decisions reach the agent.
+Approve the suggestions that are real decisions and reject the rest; tick several and use **Approve selected**, **Reject selected** or **Reject all shown** to go faster. Only approved decisions reach the agent. Rejected suggestions, and close variants of them, are not suggested again.
 
 The server listens on `127.0.0.1:8765` only (or the next free port if that one is taken). It prints a private sign-in link that works only while that process runs. Requests that arrive with a different `Host` header are refused, which blocks DNS-rebinding attacks.
 
@@ -209,6 +209,14 @@ There are two ways conversations are scanned, and both are under your control:
 
 - **Suggestions from finished sessions** (per project, off unless you turn it on, or run `decision-ledger setup`). When a Claude Code or Codex session in a linked folder ends or is compacted, its transcript is scanned on your computer. The session-end hooks get about a second, so the hook only starts a background worker and returns. The same transcript is never scanned twice, a decision text that already exists in the project (including rejected ones) is not suggested again, and nothing is sent anywhere. This works for folders linked to a ledger on the same computer, not yet for team-server links. Switch it off in **Project settings**.
 - **Importing a file you choose**, as below. Nothing else is read.
+
+**What counts as a suggestion.** Sentences in *your* messages with decision phrasing ("we decided", "from now on", "never", "don't", "must", "let's use"…). Left out on purpose:
+
+- questions, complaints about the agent ("I never asked you to…", "I don't understand why…") and short replies that only make sense mid-conversation ("Actually, just do not delete.");
+- Claude Code's own compaction summaries (they are the agent's words, not yours) and long pasted documents with headings and lists (import those deliberately if you want them scanned);
+- near-duplicates of each other or of any decision already in the project, including rejected ones.
+
+This is pattern matching, so some noise still gets through and some real decisions are phrased in ways it misses; that is why everything arrives as a suggestion for a person to review.
 
 ```bash
 decision-ledger transcripts                         # list local Claude Code / Codex transcripts (read only)
@@ -542,7 +550,7 @@ DL_REAL_CODEX=1 python -m pytest -q tests/test_real_integrations.py   # also run
 
 Results on 2026-12-19, macOS (Apple silicon), Python 3.13:
 
-- **Automated tests:** `python -m pytest -q` gives **113 passed, 2 skipped**. The skipped tests are the opt-in Codex checks.
+- **Automated tests:** `python -m pytest -q` gives **117 passed, 2 skipped**. The skipped tests are the opt-in Codex checks.
 - **Suggestions from sessions, real CLIs:** with Claude Code 2.1.353, a `claude -p` session's `SessionEnd` hook started the worker and the sentence "We decided to use PostgreSQL 16…" appeared as a suggestion. With Codex 0.179.0-alpha.5, `codex exec`'s `SessionEnd` hook did the same from the real Codex session file (the model call itself was refused by an account usage limit, which does not affect the hook). The `PreCompact` path uses the same code and documented input but was not run end to end.
 - **Claude Code 2.1.353, real CLI:**
   - The `SessionStart` hook ran for `startup` and `resume`.

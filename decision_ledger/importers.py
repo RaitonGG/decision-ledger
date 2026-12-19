@@ -29,7 +29,8 @@ class Message:
 
 
 _SYSTEMISH = re.compile(r"^\s*(<(command-|local-command|environment_context|user_instructions|system-reminder|permissions|INSTRUCTIONS)"
-                        r"|# AGENTS\.md instructions|Caveat: The messages below)", re.I)
+                        r"|# AGENTS\.md instructions|Caveat: The messages below"
+                        r"|This session is being continued from a previous conversation)", re.I)
 _REMINDER_BLOCK = re.compile(r"<system-reminder>.*?</system-reminder>", re.S)
 
 
@@ -43,7 +44,8 @@ def _blocks_text(content, accept=("text", "input_text", "output_text")) -> str:
 
 def _claude_message(obj) -> Message | None:
     t = obj.get("type")
-    if t not in ("user", "assistant") or obj.get("isSidechain") or obj.get("isMeta"):
+    # isCompactSummary: Claude Code's own summary written at compaction; the user's original words are earlier in the file.
+    if t not in ("user", "assistant") or obj.get("isSidechain") or obj.get("isMeta") or obj.get("isCompactSummary"):
         return None
     msg = obj.get("message") or {}
     content = msg.get("content")
@@ -171,27 +173,97 @@ def _sentences(text: str) -> list[str]:
     text = re.sub(r"```.*?```", " ", text, flags=re.S)
     abbrev = re.compile(r"\b(e\.g|i\.e|etc|vs|cf|approx|incl|no)\.", re.I)
     text = abbrev.sub(lambda m: m.group(0).replace(".", "\x00"), text)
-    parts = re.split(r"(?<=[.!])\s+|\n+", text)
+    parts = re.split(r"(?<=[.!?])\s+|\n+", text)
     return [p.replace("\x00", ".").strip(" -*•\t") for p in parts if p.strip()]
 
 
-def heuristic_candidates(messages: list[Message], *, include_assistant: bool = False, limit: int = MAX_CANDIDATES) -> list[dict]:
+# Words that carry no project-specific meaning. A decision needs some words outside this list.
+_FILLER = set("""
+a an the and or but so if then than that this these those it its it's they them their there here he she you your
+yours me my mine we us our i i'm i've i'd i'll im ive is are was were be been being am do does did done doing don't
+doesn't didn't not no yes ok okay okey yeah yep well actually just also even really maybe please right sure basically
+like kind sort thing things stuff something anything everything nothing anyone everyone someone way lot lots bit
+should must shall will would could can can't cannot won't wouldn't shouldn't mustn't may might need needs have has had
+get got go going make made let let's lets want wanted say said tell told ask asked know think thought see look use used
+only always never ever again now from now on still already yet too very much many more most some any all each every
+other another one two first last next same different new old good bad better best fine great sure true false
+to of in on at by for with about into onto over under up down out off as via per after before when where why how what
+which who whom whose while until because since though although whether either neither nor both
+""".split())
+_DEICTIC_START = re.compile(r"^(?:and |but |so |also |ok(?:ay)?,? |actually,? |then,? )*(?:it|this|that|there|they|these|those|he|she|you)\b", re.I)
+_COMPLAINT = re.compile(r"\b(?:i (?:never|didn't|did not)(?: even)? (?:ask(?:ed)?|tell|told|say|said|want(?:ed)?)"
+                        r"|you (?:forgot|didn't|did not|should have|were supposed|keep|always|still)"
+                        r"|why (?:did|do|are|is|does|would) (?:you|it|this|that)"
+                        r"|i (?:don't|do not|didn't) (?:understand|get|know)|i'?ve never (?:seen|had)|this (?:is|was) (?:wrong|broken|bad))\b", re.I)
+_PASTED_LINE = re.compile(r"^\s*(?:#{1,6} |[-*+] |\d+[.)] |> |\|)")
+
+
+def _content_words(s: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z0-9][a-z0-9'_-]*", s.lower()) if len(w) > 2 and w not in _FILLER}
+
+
+def looks_pasted(text: str) -> bool:
+    """A long message with document structure (headings, lists, tables, bold) was most likely pasted, not said."""
+    lines = [l for l in text.splitlines() if l.strip()]
+    if len(text) < 1200 or len(lines) < 6:
+        return False
+    structured = sum(bool(_PASTED_LINE.match(l)) for l in lines) + text.count("**") // 2
+    return structured >= max(4, len(lines) // 4)
+
+
+def reject_reason(s: str) -> str | None:
+    """Why a sentence that matched decision phrasing is still not a useful suggestion, or None."""
+    if s.endswith("?") or "?" in s[-3:]:
+        return "question"
+    if "**" in s or s.count("→") >= 2 or s.count("`") > 6 or s.count("/") > 8:
+        return "formatted text"
+    if _COMPLAINT.search(s):
+        return "complaint about the agent"
+    words = _content_words(s)
+    if len(words) < 2:
+        return "too vague on its own"
+    if _DEICTIC_START.match(s) and len(words) < 5:
+        return "depends on earlier context"
+    return None
+
+
+def _near_duplicate(a: set[str], b: set[str]) -> bool:
+    if not a or not b:
+        return False
+    small, big = (a, b) if len(a) <= len(b) else (b, a)
+    return len(small & big) / len(small) >= 0.8
+
+
+def heuristic_candidates(messages: list[Message], *, include_assistant: bool = False, limit: int = MAX_CANDIDATES,
+                         existing: list[str] | None = None) -> list[dict]:
     found = []
     for idx, m in enumerate(messages):
         if m.role == "assistant" and not include_assistant:
             continue
+        if looks_pasted(m.text):
+            continue
         picks = []
         for s in _sentences(m.text):
-            if not (15 <= len(s) <= 400) or s.endswith("?") or s.count("`") > 6 or s.count("/") > 8:
+            if not (15 <= len(s) <= 400):
                 continue
             sc = score_sentence(s)
-            if sc >= 2:
+            if sc >= 2 and not reject_reason(s):
                 picks.append((sc, s))
         picks.sort(key=lambda x: -x[0])
         for sc, s in picks[:2]:
             found.append({"message_index": idx, "text": s, "score": sc, "why": "Phrasing that usually states a decision or correction"})
     found.sort(key=lambda c: (-c["score"], c["message_index"]))
-    return found[:limit]
+    # Drop near-duplicates: of two similar sentences keep the more detailed one; never repeat an existing decision.
+    seen = [_content_words(t) for t in (existing or [])]
+    kept: list[tuple[dict, set]] = []
+    for c in sorted(found, key=lambda c: -len(_content_words(c["text"]))):
+        w = _content_words(c["text"])
+        if any(_near_duplicate(w, e) for e in seen) or any(_near_duplicate(w, k) for _, k in kept):
+            continue
+        kept.append((c, w))
+    out = [c for c, _ in kept]
+    out.sort(key=lambda c: (-c["score"], c["message_index"]))
+    return out[:limit]
 
 
 def _norm(s: str) -> str:
@@ -234,17 +306,21 @@ def import_transcript(db, actor: core.Actor, project, data: bytes, *, kind: str 
         cands = heuristic_candidates(messages, include_assistant=include_assistant)
         origin = "import_heuristic"
 
-    existing = {_norm(r["text"]) for r in db.execute("SELECT text FROM decisions WHERE project_id=?", (project["id"],))}
+    prior = [r["text"] for r in db.execute("SELECT text FROM decisions WHERE project_id=?", (project["id"],))]
+    existing = {_norm(t) for t in prior}
+    prior_words = [_content_words(t) for t in prior]  # near-duplicates of any existing decision, rejected ones included
     created, skipped, redactions = [], 0, set()
     label_kind = {"claude_code": "Claude Code transcript", "codex": "Codex transcript", "text": "Text conversation"}[kind]
     with core.tx(db):
         for c in cands:
             m = messages[c["message_index"]]
             text, found1 = redact(c["text"])
-            if _norm(text) in existing or len(text.strip()) < 8:
+            words = _content_words(text)
+            if _norm(text) in existing or len(text.strip()) < 8 or any(_near_duplicate(words, w) for w in prior_words):
                 skipped += 1
                 continue
             existing.add(_norm(text))
+            prior_words.append(words)
             excerpt, found2 = redact(_excerpt(m.text, c["text"]))
             redactions.update(found1 + found2)
             sid = (m.meta.get("session_id") or info.get("session_id") or "")[:8]

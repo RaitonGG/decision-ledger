@@ -287,8 +287,9 @@ main p, main li, main td, main th, main h1, main h2, main h3, main dd, main code
 /* Small screens: the main links become one row under the name; the four project sections always fit. */
 @media (max-width: 640px) {
   .top-in { gap: .35rem 1rem; padding-bottom: .45rem; }
-  .top nav { flex-basis: 100%; }
+  .top nav { flex-basis: 100%; min-width: 0; }  /* min-width: 0 lets the row scroll instead of widening the page */
   .top nav ul { flex-wrap: nowrap; gap: 1.1rem; overflow-x: auto; }
+  .btn { white-space: normal; max-width: 100%; text-align: center; }
   .top nav li { flex-shrink: 0; }
   .ptabs-row { border-bottom: 0; gap: .6rem; }
   .ptabs { width: 100%; border-bottom: 1px solid var(--line-strong); }

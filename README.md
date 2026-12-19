@@ -250,7 +250,7 @@ Then open `https://<your domain>/setup`, enter the setup token, and create the f
 
 These are generic Docker-on-VPS steps. They have not yet been run on a Hostinger VPS, and Hostinger's control panel may differ.
 
-> **Referral link:** [Get a Hostinger VPS](https://www.hostinger.com?REFERRALCODE=S7ZNOTABODCM). This is a referral link. You get 20% off your first Hostinger purchase, and the maintainer earns a commission on it, at no extra cost to you. Decision Ledger is not affiliated with or endorsed by Hostinger, and any VPS provider works.
+[![Get a Hostinger VPS](https://img.shields.io/badge/Hostinger-Get%20a%20VPS-673DE6?style=for-the-badge&logo=hostinger&logoColor=white)](https://www.hostinger.com?REFERRALCODE=S7ZNOTABODCM)
 
 1. Choose a VPS plan running Ubuntu, or Hostinger's Docker template if one is offered. 1 vCPU and 1–2 GB of RAM is plenty for a small team.
 2. Connect with SSH. Install Docker Engine and the compose plugin if they are missing, using Docker's official instructions for Ubuntu.
@@ -530,7 +530,7 @@ Results on 2026-12-19, macOS (Apple silicon), Python 3.13:
 - **Not verified:**
   - **Stripe:** a Stripe test-mode (sandbox) account with the product and both euro prices now exists, but the app has not yet been run against it, because that needs a test secret key and a public webhook address. The webhook and Checkout code were tested against signed fixtures and a local fake API.
   - **Anthropic API suggestions:** no API key in this environment, so `ai.py` has not been run against the live API.
-  - **Hostinger:** the referral link above is the maintainer's real Hostinger referral link. The VPS steps have not been run on Hostinger yet.
+  - **Hostinger:** the VPS steps have not been run on Hostinger yet.
   - **Windows.**
   - **Hosted service:** nothing has been deployed. No hosted service is live and billing is not operational.
 

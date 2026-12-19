@@ -7,7 +7,7 @@ import sqlite3
 import time
 from pathlib import Path
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -63,6 +63,7 @@ CREATE TABLE IF NOT EXISTS projects (
   slug TEXT NOT NULL,
   description TEXT NOT NULL DEFAULT '',
   ai_enabled INTEGER NOT NULL DEFAULT 0,
+  auto_capture INTEGER NOT NULL DEFAULT 0,
   require_distinct_reviewer INTEGER NOT NULL DEFAULT 0,
   retention_days INTEGER,
   archived_at INTEGER,
@@ -228,10 +229,14 @@ def migrate_db(db: sqlite3.Connection, path: str, legacy_project: str | None = N
         return
     db.execute("BEGIN IMMEDIATE")
     try:
-        for stmt in _split(SCHEMA):
-            db.execute(stmt)
+        if version == 0:
+            for stmt in _split(SCHEMA):
+                db.execute(stmt)
+            db.execute("INSERT OR REPLACE INTO meta(key,value) VALUES ('created_at', ?)", (str(now()),))
+        if 0 < version < 3:
+            # v3: per-project switch for capturing suggestions from finished agent sessions.
+            db.execute("ALTER TABLE projects ADD COLUMN auto_capture INTEGER NOT NULL DEFAULT 0")
         db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
-        db.execute("INSERT OR REPLACE INTO meta(key,value) VALUES ('created_at', ?)", (str(now()),))
         db.execute("COMMIT")
     except Exception:
         db.execute("ROLLBACK")

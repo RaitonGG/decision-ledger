@@ -315,3 +315,19 @@ def test_busy_port_is_reported_or_skipped(monkeypatch):
         assert srv.choose_port("127.0.0.1", None, "local") == 8766
         with pytest.raises(SystemExit):
             srv.choose_port("127.0.0.1", None, "selfhost")
+
+
+def test_capture_switch_in_project_settings_and_setup_command_on_agents_page(server):
+    url, app = server(edition="local")
+    c = Client(url)
+    c.get(f"/local-login?token={app.local_login_token}")
+    c.get("/projects/new")
+    c.post("/projects/new", {"name": "Potato"})
+    st, text, _ = c.get("/p/potato/settings")
+    assert st == 200 and 'name="auto_capture"' in text and "Nothing is sent anywhere" in text
+    assert 'id="f-auto_capture" name="auto_capture" value="1" aria' in text  # off by default
+    c.post("/p/potato/settings", {"name": "Potato", "auto_capture": "1"})
+    st, text, _ = c.get("/p/potato/settings")
+    assert 'name="auto_capture" value="1" checked' in text
+    st, text, _ = c.get("/p/potato/agents")
+    assert 'decision-ledger setup --name "Potato"' in text and "Suggestions from finished sessions are on" in text

@@ -729,11 +729,16 @@ Limit {self.cfg.max_upload_mb} MB.</p></div>
             tok = (f'<div class="flash flash-ok" role="status"><p>New read-only token (shown once):</p>'
                    f'<p><code class="token" data-copy>{h(new_token)}</code></p></div>')
         if self.cfg.edition == "local":
-            setup = f"""<ol class="steps"><li>In your project folder: <pre><code>decision-ledger link {h(p['slug'])}
-decision-ledger install claude     # Claude Code (.claude/settings.local.json)
-decision-ledger install codex      # Codex (.codex/hooks.json; trust the folder in Codex)</code></pre></li>
-<li>Check what agents will receive: <pre><code>decision-ledger context</code></pre></li>
-<li>Check hook runs: <pre><code>decision-ledger doctor</code></pre></li></ol>"""
+            capture = ("on: finished sessions in linked folders add suggestions here" if p["auto_capture"]
+                       else "off for this project")
+            setup = f"""<ol class="steps"><li>Open a terminal in the code folder you work on with Claude Code or Codex, and run:
+<pre><code>decision-ledger setup --name "{h(p['name'])}"</code></pre>
+This connects the folder to this project, adds the hooks for every agent found on this computer, and turns on suggestions
+from finished sessions. Add <code>--no-capture</code> to leave suggestions off.</li>
+<li>Start a new agent session in that folder. It begins with the approved decisions below.</li>
+<li>Check what agents will receive, and recent hook runs: <pre><code>decision-ledger context
+decision-ledger doctor</code></pre></li></ol>
+<p class="muted">Suggestions from finished sessions are {h(capture)}. Change this in <a href="/p/{h(p['slug'])}/settings">Settings</a>.</p>"""
         else:
             setup = f"""<ol class="steps"><li>Create a read-only API token for this project:
 {ui.post_button(f"/p/{p['slug']}/tokens", "Create read-only token", req.state['csrf'], cls="btn small")}</li>
@@ -821,6 +826,7 @@ only administrator hooks), use one of these:</p>
 {ui.field("description", "Description", p['description'], textarea=True, rows=3, maxlength=1000)}
 {ui.checkbox("require_distinct_reviewer", "Require a different person to approve than the one who last edited", bool(p['require_distinct_reviewer']))}
 {ui.field("retention_days", "Delete unreviewed suggestions and rejected decisions after (days)", str(p['retention_days'] or ''), type="number", attrs='min="1" inputmode="numeric"', help="Leave blank to keep them until someone acts.")}
+{ui.checkbox("auto_capture", "Suggest decisions from finished Claude Code and Codex sessions", bool(p['auto_capture']), help="In folders linked to this project, when a session ends or is compacted, its conversation is scanned on this computer and sentences that look like decisions are added as suggestions. Nothing is sent anywhere, and nothing reaches an agent until someone approves it. Works for folders linked to a ledger on the same computer.")}
 {ui.checkbox("ai_enabled", "Allow AI-assisted import for this project", bool(p['ai_enabled']), help=h(ai_help), disabled=not (self.cfg.ai_available and org['ai_consent_at']))}
 <button class="btn primary" type="submit">Save settings</button></form>{members}
 <section class="card stack" aria-labelledby="danger-h"><h2 id="danger-h">Archive or delete</h2>
@@ -837,6 +843,7 @@ only administrator hooks), use one of these:</p>
         ret = f.get("retention_days", "").strip()
         fields = {"name": f.get("name", p["name"]).strip() or p["name"], "description": f.get("description", ""),
                   "require_distinct_reviewer": int(f.get("require_distinct_reviewer") == "1"),
+                  "auto_capture": int(f.get("auto_capture") == "1"),
                   "retention_days": int(ret) if ret.isdigit() else None}
         if self.cfg.ai_available:
             fields["ai_enabled"] = int(f.get("ai_enabled") == "1")

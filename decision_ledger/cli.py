@@ -218,6 +218,77 @@ def cmd_hook(args):
         sys.stdout.write(out + "\n")
 
 
+def cmd_capture(args):
+    # SessionEnd / PreCompact hook. Prints nothing: on Claude Code, PreCompact output would steer the summary.
+    integrations.run_capture(args.agent, sys.stdin.read())
+
+
+def cmd_capture_worker(args):
+    r = integrations.capture_transcript(args.db, args.slug, args.transcript, org=args.org_slug, cfg=config.load())
+    integrations._log_hook("worker", "capture", os.path.dirname(args.transcript), r)
+
+
+def _agent_present(agent: str) -> bool:
+    import shutil
+    home = Path.home()
+    if agent == "claude":
+        return bool(shutil.which("claude")) or Path(os.environ.get("CLAUDE_CONFIG_DIR", home / ".claude")).is_dir()
+    return bool(shutil.which("codex")) or Path(os.environ.get("CODEX_HOME", home / ".codex")).is_dir()
+
+
+def cmd_setup(args):
+    root = os.path.abspath(args.root or os.getcwd())
+    existing = integrations.find_link(root)
+    if existing and Path(existing[0]) != Path(root):
+        print(f"Note: {existing[0]} is already linked; this sets up {root} separately.")
+        existing = None
+    db = _open(args); a = _actor(db, args)
+    name = args.name or (existing[1].get("project") if existing else None) or Path(root).name
+    try:
+        p = core.get_project(db, a, core.slugify(name))
+        made = False
+    except core.NotFound:
+        match = [x for x in core.list_projects(db, a, include_archived=True) if x["name"] == name]
+        p = core.get_project(db, a, match[0]["id"]) if match else core.create_project(db, a, name)
+        made = not match
+    link_db = None if os.path.abspath(args.db) == os.path.abspath(config.default_db_path()) else os.path.abspath(args.db)
+    integrations.write_link(root, p["slug"], db=link_db)
+    core.update_project_settings(db, a, p, auto_capture=0 if args.no_capture else 1)
+
+    if args.agent == "all":
+        agents = ["claude", "codex"]
+    elif args.agent:
+        agents = [args.agent]
+    else:
+        agents = [x for x in ("claude", "codex") if _agent_present(x)]
+    if not agents:
+        agents = ["claude"]
+    done = []
+    for ag in agents:
+        scope = "local" if ag == "claude" else "user"
+        done.append((ag, integrations.install(ag, root, scope)))
+
+    print(f"{'Created' if made else 'Using'} project \"{p['name']}\" for {root}.")
+    for ag, path in done:
+        print(f"  {'Claude Code' if ag == 'claude' else 'Codex'}: hooks added to {path}")
+    print()
+    print("What happens now:")
+    print("  - Each new session in this folder starts with the project's APPROVED decisions.")
+    if args.no_capture:
+        print("  - Suggestions from your sessions are off. Turn them on in the project settings.")
+    else:
+        print("  - When a session ends (or is compacted), Decision Ledger reads that conversation on this computer")
+        print("    and adds sentences that look like decisions as SUGGESTIONS. Nothing is sent anywhere.")
+        print("    Suggestions reach the agent only after you approve them. Turn this off in the project settings,")
+        print("    or run setup again with --no-capture.")
+    if "claude" in agents:
+        print("  - Claude Code may ask you once to review the new hooks (/hooks).")
+    if "codex" in agents:
+        print("  - Codex asks you to trust new hooks in /hooks before they run.")
+    print()
+    print("Review suggestions and approve decisions in the app:  decision-ledger serve --open")
+
+
 def cmd_migrate_legacy(args):
     db = _open(args); a = _actor(db, args)
     args.project = args.project or Path(args.file).resolve().parent.name
@@ -373,6 +444,15 @@ def build_parser(default_db: str) -> argparse.ArgumentParser:
         s.set_defaults(fn=fn)
     s = sub.add_parser("hook", help="SessionStart hook entry point (reads JSON on stdin)"); s.add_argument("agent", choices=["claude", "codex"])
     s.set_defaults(fn=cmd_hook)
+    s = sub.add_parser("capture", help="SessionEnd/PreCompact hook entry point (reads JSON on stdin)")
+    s.add_argument("agent", choices=["claude", "codex"]); s.set_defaults(fn=cmd_capture)
+    s = sub.add_parser("capture-worker", help=argparse.SUPPRESS); s.add_argument("--slug", required=True)
+    s.add_argument("--org-slug", default=""); s.add_argument("--transcript", required=True); s.set_defaults(fn=cmd_capture_worker)
+    s = sub.add_parser("setup", help="set up this folder in one step: project, link, agent hooks, suggestions")
+    s.add_argument("--name", help="project name (default: this folder's name)")
+    s.add_argument("--agent", choices=["claude", "codex", "all"], help="default: every agent found on this computer")
+    s.add_argument("--no-capture", action="store_true", help="do not suggest decisions from finished sessions")
+    s.add_argument("--root"); s.set_defaults(fn=cmd_setup)
     s = sub.add_parser("migrate-legacy", help="copy a v1 .decision-ledger.sqlite3 into this ledger"); s.add_argument("file")
     s.set_defaults(fn=cmd_migrate_legacy)
     s = sub.add_parser("backup"); s.add_argument("--out"); s.set_defaults(fn=cmd_backup)

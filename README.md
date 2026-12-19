@@ -4,7 +4,7 @@ Decision Ledger records the decisions behind a software project, keeps a link to
 
 - Every decision has a source reference. The interface states whether that source could be checked.
 - **Only approved decisions are given to agents.** Editing an approved decision, or adding a source to it, sends it back to review. It is not given to agents again until someone approves the new revision.
-- Decisions can be found automatically in conversations **you choose** to import. Those come in as suggestions, which are kept separate from approved decisions.
+- Decisions can be found automatically in conversations you import, and, if you switch it on for a project, in your finished Claude Code and Codex sessions. Those come in as **suggestions**, kept separate from approved decisions.
 - Approved decisions are not a guarantee. An agent can still ignore or misread them.
 
 There are three editions, all built from this one codebase:
@@ -41,17 +41,41 @@ There are three editions, all built from this one codebase:
 
 ## Quick start (local)
 
-You need Python 3.10 or newer (tested on 3.13). The core has no dependencies.
+You need Python 3.10 or newer (tested on 3.13 and 3.14). The core has no dependencies.
+
+**1. Install:**
 
 ```bash
-pip install .                # or: pip install ".[server]" for the faster waitress server
+python3 -m venv ~/.decision-ledger && ~/.decision-ledger/bin/pip install "git+https://github.com/RaitonGG/decision-ledger"
 ```
+
+(Then use `~/.decision-ledger/bin/decision-ledger`, or add `~/.decision-ledger/bin` to your `PATH`. From a checkout, `pip install .` works too.)
+
+**2. Set up the code folder you work on with Claude Code or Codex:**
+
+```bash
+cd /path/to/your/code
+decision-ledger setup
+```
+
+This one command:
+
+- creates a project named after the folder (or use `--name "My project"` for an existing one);
+- links the folder to it (`.decision-ledger.json`);
+- adds the hooks for every agent found on this computer: Claude Code in `.claude/settings.local.json`, Codex in `~/.codex/hooks.json`;
+- turns on **suggestions from finished sessions** for the project (add `--no-capture` to leave them off).
+
+**3. Work as usual.** Each new session in that folder starts with the project's approved decisions. When a session ends, or its conversation is compacted, Decision Ledger reads that conversation on your computer and adds anything that looks like a decision ("we decided…", "from now on…", "don't use…") as a suggestion.
+
+**4. Now and then, review:**
 
 ```bash
 decision-ledger serve --open
 ```
 
-The server listens on `127.0.0.1:8765` only. It prints a private sign-in link that works only while that process runs. Requests that arrive with a different `Host` header are refused, which blocks DNS-rebinding attacks.
+Approve the suggestions that are real decisions and reject the rest. Only approved decisions reach the agent.
+
+The server listens on `127.0.0.1:8765` only (or the next free port if that one is taken). It prints a private sign-in link that works only while that process runs. Requests that arrive with a different `Host` header are refused, which blocks DNS-rebinding attacks.
 
 The ledger is kept in `~/.local/share/decision-ledger/ledger.sqlite3`. To use another path, set `DL_DB` or pass `--db`.
 
@@ -107,7 +131,14 @@ Organization owners and admins act as maintainers on every project.
 
 ## Claude Code and Codex
 
-Both agents support a **`SessionStart` hook**: a command the agent runs when a session starts, whose output it adds to the model's context. Decision Ledger uses only that documented mechanism.
+Decision Ledger uses only hooks that both agents document:
+
+| Hook | What Decision Ledger does |
+|---|---|
+| `SessionStart` | Prints the linked project's approved decisions; the agent adds them to its context. |
+| `SessionEnd`, `PreCompact` | If the project has suggestions from sessions switched on, starts a background scan of the session's transcript (`transcript_path` in the hook input). Prints nothing. |
+
+`decision-ledger setup` installs all three. To do it step by step instead:
 
 ```bash
 cd /path/to/your/repo
@@ -174,7 +205,10 @@ The hook fetches `GET /api/v1/projects/<slug>/context` and caches the last good 
 
 ## Importing conversations and finding decisions
 
-Only files you explicitly choose are read. Nothing is uploaded or scanned in the background.
+There are two ways conversations are scanned, and both are under your control:
+
+- **Suggestions from finished sessions** (per project, off unless you turn it on, or run `decision-ledger setup`). When a Claude Code or Codex session in a linked folder ends or is compacted, its transcript is scanned on your computer. The session-end hooks get about a second, so the hook only starts a background worker and returns. The same transcript is never scanned twice, a decision text that already exists in the project (including rejected ones) is not suggested again, and nothing is sent anywhere. This works for folders linked to a ledger on the same computer, not yet for team-server links. Switch it off in **Project settings**.
+- **Importing a file you choose**, as below. Nothing else is read.
 
 ```bash
 decision-ledger transcripts                         # list local Claude Code / Codex transcripts (read only)
@@ -440,7 +474,7 @@ docs/verification Sanitised evidence from runs against the real Claude Code and 
 
 **Conversation import:**
 
-- Only files you choose are read.
+- Only files you choose are read, plus, for projects where you switched on suggestions from sessions, the transcripts of sessions in folders linked to that project. Those are read locally and never uploaded.
 - Uploads are size-limited and parsed as data, never executed.
 - Excerpts are redacted before they are stored.
 - For browser uploads only the reference is stored, not the file.
@@ -501,13 +535,15 @@ DL_REAL_CODEX=1 python -m pytest -q tests/test_real_integrations.py   # also run
 | `test_integrations.py` | Hook output format for both agents, the installers merging existing settings, remote fetch and cache, managed AGENTS.md block |
 | `test_web.py` | A real HTTP server: security headers, setup token, CSRF and Origin, throttling, the review flow, upload import, tenant isolation over HTTP, API token scopes, local-edition protections, the webhook endpoint, the affiliate link, escaping |
 | `test_browser.py` | Chromium via Playwright: the desktop end-to-end workflow, the mobile layout (375×812, no horizontal scrolling, touch targets), a keyboard-only review (skip link, focus visible, Approve reachable), accessibility checks on every page the tests open (labels, landmarks, one h1, unique ids, `lang`), no console errors |
-| `test_real_integrations.py` | The real Claude Code CLI, in a throwaway config folder, injects only the approved decision. The real Codex CLI (opt-in) answers with the approved decision. |
+| `test_real_integrations.py` | The real Claude Code CLI, in a throwaway config folder, injects only the approved decision, and its `SessionEnd` hook turns the session's own words into a suggestion. The real Codex CLI (opt-in) answers with the approved decision and its `SessionEnd` hook adds a suggestion. |
+| `test_capture.py` | `setup`, the per-project switch, background capture, de-duplication, team-server links skipped, schema upgrade v2 to v3 |
 
 ## What is verified and what is not
 
 Results on 2026-12-19, macOS (Apple silicon), Python 3.13:
 
-- **Automated tests:** `python -m pytest -q` gives **100 passed, 1 skipped**. The skipped test is the opt-in Codex check. Run with `DL_REAL_CODEX=1`, it passed too: **2 of 2** real-integration tests.
+- **Automated tests:** `python -m pytest -q` gives **113 passed, 2 skipped**. The skipped tests are the opt-in Codex checks.
+- **Suggestions from sessions, real CLIs:** with Claude Code 2.1.353, a `claude -p` session's `SessionEnd` hook started the worker and the sentence "We decided to use PostgreSQL 16…" appeared as a suggestion. With Codex 0.179.0-alpha.5, `codex exec`'s `SessionEnd` hook did the same from the real Codex session file (the model call itself was refused by an account usage limit, which does not affect the hook). The `PreCompact` path uses the same code and documented input but was not run end to end.
 - **Claude Code 2.1.353, real CLI:**
   - The `SessionStart` hook ran for `startup` and `resume`.
   - The session transcript records the hook's additional context, and the API request carried it as "SessionStart hook additional context: …".

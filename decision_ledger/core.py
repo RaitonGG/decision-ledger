@@ -234,7 +234,7 @@ def create_project(db, actor: Actor, name: str, description: str = "", *, slug: 
 
 def update_project_settings(db, actor: Actor, project, **fields) -> None:
     require(db, actor, project, "manage")
-    allowed = {"name", "description", "ai_enabled", "require_distinct_reviewer", "retention_days"}
+    allowed = {"name", "description", "ai_enabled", "auto_capture", "require_distinct_reviewer", "retention_days"}
     sets = {k: v for k, v in fields.items() if k in allowed}
     if "ai_enabled" in sets and sets["ai_enabled"]:
         org = db.execute("SELECT ai_consent_at FROM orgs WHERE id=?", (actor.org_id,)).fetchone()

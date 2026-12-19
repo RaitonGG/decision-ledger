@@ -9,6 +9,12 @@ Project hooks in .codex/ load only for trusted projects.
 
 The hook never blocks a session. If decisions cannot be loaded, it says so in the context.
 Neither agent is guaranteed to follow the injected text.
+
+Capture (optional, per project): both agents also document SessionEnd and PreCompact hooks
+whose input includes transcript_path. When a project has auto_capture switched on, the
+capture hook starts a background worker that scans that transcript for candidate
+decisions and adds them as suggestions. SessionEnd hooks get about one second, so the hook
+itself only checks the switch and starts the worker. Nothing is sent anywhere.
 """
 from __future__ import annotations
 
@@ -16,6 +22,7 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 import urllib.error
@@ -62,6 +69,30 @@ def write_link(root: str, project_slug: str, *, server: str | None = None, db: s
 
 # ---------------------------------------------------------------- loading context
 
+def _link_db_path(root: Path, link: dict, cfg=None) -> str:
+    db_path = link.get("db") or os.environ.get("DL_DB") or (cfg.db_path if cfg else None)
+    if not db_path:
+        from .config import default_db_path
+        db_path = default_db_path()
+    db_path = os.path.expanduser(db_path)
+    if not os.path.isabs(db_path):
+        db_path = str(root / db_path)
+    return db_path
+
+
+def _linked_project(db, link: dict):
+    """The linked project row, read as its organization owner (local ledgers only)."""
+    if link.get("org"):
+        org = db.execute("SELECT id FROM orgs WHERE slug=?", (link["org"],)).fetchone()
+        org_id = org["id"] if org else None
+    else:
+        org_id = core.ensure_local(db).org_id
+    if org_id is None:
+        return None, None
+    p = db.execute("SELECT * FROM projects WHERE org_id=? AND slug=?", (org_id, link.get("project"))).fetchone()
+    owner = db.execute("SELECT user_id FROM memberships WHERE org_id=? AND role='owner' LIMIT 1", (org_id,)).fetchone()
+    return p, (core.Actor(owner["user_id"], org_id, "owner") if owner else None)
+
 def load_context_text(cwd: str, *, cfg=None, limit: int = core.CONTEXT_CHAR_LIMIT) -> tuple[str | None, dict]:
     """Return (context_text or None if the directory is not linked, status dict)."""
     found = find_link(cwd)
@@ -73,13 +104,7 @@ def load_context_text(cwd: str, *, cfg=None, limit: int = core.CONTEXT_CHAR_LIMI
         return f"Decision Ledger: {root / LINK_FILE} has no project name; no decisions were loaded.", {"status": "bad-link"}
     if link.get("server"):
         return _remote_context(link["server"], slug, limit)
-    db_path = link.get("db") or os.environ.get("DL_DB") or (cfg.db_path if cfg else None)
-    if not db_path:
-        from .config import default_db_path
-        db_path = default_db_path()
-    db_path = os.path.expanduser(db_path)
-    if not os.path.isabs(db_path):
-        db_path = str(root / db_path)
+    db_path = _link_db_path(root, link, cfg)
     if not os.path.exists(db_path):
         return (f"Decision Ledger: the ledger database {db_path} does not exist, so no approved decisions were loaded.",
                 {"status": "no-db"})
@@ -179,6 +204,94 @@ def run_hook(agent: str, stdin_text: str, *, cfg=None) -> str:
                                               "additionalContext": text}})
 
 
+# ---------------------------------------------------------------- capture: suggestions from finished sessions
+
+MAX_CAPTURE_BYTES = 50 * 1024 * 1024
+
+
+def run_capture(agent: str, stdin_text: str, *, cfg=None, spawn=None) -> dict:
+    """SessionEnd / PreCompact hook. Starts a background scan if the linked project allows it. Never raises, prints nothing."""
+    try:
+        event = json.loads(stdin_text) if stdin_text.strip() else {}
+    except ValueError:
+        event = {}
+    cwd = event.get("cwd") or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()
+    when = event.get("hook_event_name") or "capture"
+    status = _capture_status(event, cwd, cfg)
+    if status.get("status") == "starting":
+        try:
+            (spawn or _spawn_worker)(status.pop("argv"))
+            status["status"] = "started"
+        except Exception as e:  # never break the agent
+            status = {"status": "error", "error": e.__class__.__name__}
+    _log_hook(agent, when, cwd, status)
+    return status
+
+
+def _capture_status(event: dict, cwd: str, cfg) -> dict:
+    try:
+        found = find_link(cwd)
+        if not found:
+            return {"status": "not-linked"}
+        root, link = found
+        if link.get("server"):
+            return {"status": "capture-not-supported-for-team-server"}
+        transcript = event.get("transcript_path") or ""
+        if not transcript or not os.path.isfile(transcript):
+            return {"status": "no-transcript"}
+        db_path = _link_db_path(root, link, cfg)
+        if not os.path.exists(db_path):
+            return {"status": "no-db"}
+        db = connect(db_path)
+        try:
+            p, _ = _linked_project(db, link)
+        finally:
+            db.close()
+        if not p:
+            return {"status": "not-found"}
+        if not p["auto_capture"] or p["archived_at"]:
+            return {"status": "capture-off"}
+        argv = [sys.executable, "-m", "decision_ledger", "--db", db_path, "capture-worker",
+                "--slug", p["slug"], "--org-slug", link.get("org") or "", "--transcript", os.path.abspath(transcript)]
+        return {"status": "starting", "argv": argv}
+    except Exception as e:
+        return {"status": "error", "error": e.__class__.__name__}
+
+
+def _spawn_worker(argv: list[str]) -> None:
+    kw = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, "close_fds": True}
+    if os.name == "nt":
+        kw["creationflags"] = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+    else:
+        kw["start_new_session"] = True
+    subprocess.Popen(argv, **kw)  # noqa: S603 - fixed argv built above
+
+
+def capture_transcript(db_path: str, project_slug: str, transcript: str, *, org: str = "", cfg=None) -> dict:
+    """Scan one agent transcript into suggestions for a project that has auto_capture on."""
+    from . import importers
+    path = Path(transcript)
+    if not path.is_file():
+        return {"status": "no-transcript"}
+    if path.stat().st_size > MAX_CAPTURE_BYTES:
+        return {"status": "too-large"}
+    db = connect(db_path)
+    try:
+        p, actor = _linked_project(db, {"project": project_slug, "org": org or None})
+        if not p or not actor:
+            return {"status": "not-found"}
+        if not p["auto_capture"] or p["archived_at"]:
+            return {"status": "capture-off"}
+        data = path.read_bytes()
+        sha = hashlib.sha256(data).hexdigest()
+        if db.execute("SELECT 1 FROM imports WHERE project_id=? AND file_sha256=?", (p["id"], sha)).fetchone():
+            return {"status": "unchanged"}
+        r = importers.import_transcript(db, actor, p, data, filename=path.name, local_path=str(path), cfg=cfg)
+        return {"status": "ok", "created": len(r["created"]), "messages": r["messages"]}
+    finally:
+        db.close()
+
+
 def _log_hook(agent, source, cwd, status):
     try:
         with open(cache_dir() / "hook-log.jsonl", "a") as f:
@@ -205,26 +318,38 @@ def hook_command(agent: str) -> str:
     return base if importable else f'PYTHONPATH="{pkg_parent}" {base}'
 
 
+OUR_EVENTS = ("SessionStart", "SessionEnd", "PreCompact")
+
+
 def _is_ours(group: dict) -> bool:
-    return any("decision_ledger hook" in (h.get("command") or "") for h in group.get("hooks", []))
+    return any(re.search(r"decision_ledger (hook|capture)\b", h.get("command") or "") for h in group.get("hooks", []))
 
 
 def _merge_session_start(config: dict, agent: str) -> dict:
     hooks = config.setdefault("hooks", {})
-    groups = [g for g in hooks.get("SessionStart", []) if not _is_ours(g)]
-    # No matcher: runs for every source (startup, resume, clear, compact; fork on Codex).
-    groups.append({"hooks": [{"type": "command", "command": hook_command(agent), "timeout": 15,
-                              **({"statusMessage": "Loading approved decisions", "additionalContextLimit": 4000} if agent == "codex" else {})}]})
-    hooks["SessionStart"] = groups
+    capture = hook_command(agent).replace(" hook ", " capture ")
+    wanted = {
+        # No matcher: runs for every source (startup, resume, clear, compact; fork on Codex).
+        "SessionStart": {"type": "command", "command": hook_command(agent), "timeout": 15,
+                         **({"statusMessage": "Loading approved decisions", "additionalContextLimit": 4000} if agent == "codex" else {})},
+        # Both only start a background worker, and only for projects with capture switched on.
+        "SessionEnd": {"type": "command", "command": capture, "timeout": 3},
+        "PreCompact": {"type": "command", "command": capture, "timeout": 10},
+    }
+    for event, hook in wanted.items():
+        groups = [g for g in hooks.get(event, []) if not _is_ours(g)]
+        groups.append({"hooks": [hook]})
+        hooks[event] = groups
     return config
 
 
 def _remove_ours(config: dict) -> dict:
     hooks = config.get("hooks", {})
-    if "SessionStart" in hooks:
-        hooks["SessionStart"] = [g for g in hooks["SessionStart"] if not _is_ours(g)]
-        if not hooks["SessionStart"]:
-            del hooks["SessionStart"]
+    for event in OUR_EVENTS:
+        if event in hooks:
+            hooks[event] = [g for g in hooks[event] if not _is_ours(g)]
+            if not hooks[event]:
+                del hooks[event]
     if not hooks and "hooks" in config:
         del config["hooks"]
     return config

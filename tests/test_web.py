@@ -330,7 +330,7 @@ def test_capture_switch_in_project_settings_and_setup_command_on_agents_page(ser
     st, text, _ = c.get("/p/potato/settings")
     assert 'name="auto_capture" value="1" checked' in text
     st, text, _ = c.get("/p/potato/agents")
-    assert 'decision-ledger setup --name "Potato"' in text and "Suggestions from finished sessions are on" in text
+    assert 'decision-ledger setup --name &quot;Potato&quot;' in text and "Suggestions from finished sessions are on" in text
 
 
 def test_bulk_approve_and_reject_selected_and_reject_all_shown(server):
@@ -363,6 +363,78 @@ def test_bulk_approve_and_reject_selected_and_reject_all_shown(server):
     assert len(shown.split(",")) == 3
     st, text, _ = c.post("/p/bulk/bulk", {"csrf": csrf, "action": "reject-shown", "shown": shown + f",{other}", "back": "/p/bulk"})
     assert "3 decision(s) rejected" in text, re.findall(r'class="flash[^"]*"[^>]*>([^<]*)', text)
-    assert "To review <span class=tabcount>0</span>" in text and "Rejected <span class=tabcount>3</span>" in text
+    assert 'Review <span class="tabcount">0</span>' in text and "Nothing to review" in text
+    st, text, _ = c.get("/p/bulk?view=rejected")
+    assert "Rejected <span class=tabcount>3</span>" in text and text.count('class="dcard') == 3
     st, text, _ = c.get("/p/other")
     assert "A decision in another project entirely" in text and "status-pending" in text
+
+
+# ---------------------------------------------------------------- finding your way: front page, first project, connecting
+
+def test_signed_out_visitor_sees_what_the_product_is(server):
+    url, app = server(edition="hosted", allow_signup=True)
+    c = Client(url)
+    assert "Set up Decision Ledger" in c.get("/")[1]  # before the first account exists, the front page is setup
+    setup_admin(url, app)
+    st, text, _ = Client(url).get("/")
+    assert st == 200 and "How a team uses it" in text and 'href="/signup"' in text and 'href="/login"' in text
+    url2, app2 = server(edition="selfhost")
+    setup_admin(url2, app2)
+    text = Client(url2).get("/")[1]
+    assert "Ask a teammate for an invitation link" in text and 'href="/signup"' not in text
+
+
+def test_new_team_is_walked_from_first_project_to_connecting(server):
+    url, app = server(edition="selfhost")
+    c = setup_admin(url, app)
+    st, text, _ = c.get("/")
+    assert "Start with one codebase" in text and 'action="/projects/new"' in text and 'name="auto_capture" value="1" checked' in text
+    st, text, _ = c.post("/projects/new", {"name": "Shop", "auto_capture": "1"})
+    assert "Get this project going" in text and 'href="/p/shop/agents"' in text and "arrive here as suggestions" in text
+    assert 'name="auto_capture" value="1" checked' in c.get("/p/shop/settings")[1]
+    # Once there is something in the project, the checklist gives way to the review list.
+    c.get("/p/shop/new")
+    text = c.post("/p/shop/new", {"text": "Use pnpm, not npm", "source": "standup"})[1]
+    text = c.get("/p/shop")[1]
+    assert "Get this project going" not in text and "1 decision waiting for you" in text
+    assert "No agent connected" in c.get("/")[1]
+
+
+def test_connect_page_creates_a_token_and_shows_the_computer_as_connected(server):
+    url, app = server(edition="selfhost")
+    c = setup_admin(url, app)
+    c.post("/projects/new", {"name": "Shop"})
+    st, text, _ = c.get("/p/shop/agents")
+    assert "Nothing is connected yet" in text and f"decision-ledger connect {url}/p/shop" in text
+    assert "Turn on suggestions" in text  # the project was created without them
+    st, text, _ = c.post("/p/shop/capture", {"on": "1"})
+    assert "Suggestions from finished sessions are on." in text and "Turn off" in text
+    st, text, _ = c.post("/p/shop/tokens", {"label": "Ada's laptop"})
+    token = re.search(r'<code class="token">(dlt_[^<]+)</code>', text).group(1)
+    assert "shown only this once" in text and "Ada&#x27;s laptop" in text and "not used yet" in text
+    r = urllib.request.Request(url + "/api/v1/projects/shop/capture", headers={"Authorization": f"Bearer {token}"})
+    assert json.loads(urllib.request.urlopen(r).read()) == {"enabled": True, "can_submit": True}
+    st, text, _ = c.get("/p/shop/agents")
+    assert "last used" in text and "not used yet" not in text and token not in text
+    assert "No agent connected" not in c.get("/")[1]
+    tid = re.search(r'action="/tokens/(\d+)/revoke"', text).group(1)
+    st, text, _ = c.post(f"/tokens/{tid}/revoke", {"back": "/p/shop/agents"})
+    assert "Nothing is connected yet" in text
+    with pytest.raises(urllib.error.HTTPError) as e:
+        urllib.request.urlopen(r)
+    assert e.value.code == 401
+
+
+def test_one_search_covers_every_state(server):
+    url, app = server(edition="selfhost")
+    c = setup_admin(url, app)
+    c.post("/projects/new", {"name": "Shop"})
+    for i, word in enumerate(("alpha", "beta", "gamma"), 1):
+        c.get("/p/shop/new")
+        c.post("/p/shop/new", {"text": f"Billing rule {word} applies to invoices", "source": "t"})
+    c.post("/d/1/approve")
+    c.post("/d/2/reject")
+    text = c.get("/p/shop?q=Billing")[1]
+    assert "3 results for" in text and all(w in text for w in ("alpha", "beta", "gamma"))
+    assert "No decisions match your search." in c.get("/p/shop?q=zebra")[1]

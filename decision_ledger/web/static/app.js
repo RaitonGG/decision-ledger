@@ -4,9 +4,11 @@ document.addEventListener("change", (e) => {
   if (el.matches && el.matches("select[data-autosubmit]")) el.form.submit();
 });
 document.addEventListener("click", async (e) => {
-  const btn = e.target.closest && e.target.closest("[data-copy-target]");
+  const btn = e.target.closest && e.target.closest("[data-copy-target], [data-copy-prev]");
   if (!btn) return;
-  const src = document.querySelector(btn.getAttribute("data-copy-target"));
+  // data-copy-prev copies the command shown just before the button; data-copy-target names an element.
+  const src = btn.hasAttribute("data-copy-prev") ? btn.previousElementSibling
+    : document.querySelector(btn.getAttribute("data-copy-target"));
   if (!src) return;
   try {
     await navigator.clipboard.writeText(src.textContent);

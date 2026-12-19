@@ -86,6 +86,8 @@ class App:
         if req.method == "POST" and not opts.get("public_post"):
             self.check_csrf(req)
         if not opts.get("public") and not req.state.get("user"):
+            if req.path == "/" and self.cfg.multi_user and not self.needs_setup():
+                return self.landing(req)
             return redirect("/login?next=" + req.path if self.cfg.multi_user else "/local-help")
         return handler(req, **m.groupdict())
 
@@ -124,11 +126,11 @@ class App:
         if key:
             self.flashes.setdefault(key, []).append((kind, msg))
 
-    def render(self, req: Request, title: str, body: str, status: int = 200) -> Response:
+    def render(self, req: Request, title: str, body: str, status: int = 200, wide: bool = False) -> Response:
         flash = self.flashes.pop(req.cookies.get("dl_session") or "", [])
         ctx = {"user": req.state.get("user"), "orgs": req.state.get("orgs"), "org": req.state.get("org"),
                "csrf": req.state.get("csrf", ""), "flash": flash, "multi_user": self.cfg.multi_user,
-               "edition": self.cfg.edition, "path": req.path,
+               "edition": self.cfg.edition, "path": req.path, "wide": wide,
                "source_url": self.cfg.source_url if self.cfg.source_url.startswith("https://") else ""}
         resp = Response(ui.layout(title, body, ctx=ctx), status)
         if not req.state.get("user") and not req.cookies.get("dl_pre"):
@@ -150,7 +152,7 @@ class App:
             except Exception:
                 req.state["user"] = None
         body = ui.page_header({404: "Not found", 403: "Not allowed", 402: "Plan limit reached"}.get(status, "Something went wrong"))
-        body += f'<div class="card"><p>{h(message)}</p><p><a href="/">Back to projects</a></p></div>'
+        body += f'<div class="card"><p>{h(message)}</p><p><a class="btn small" href="/">Back to projects</a></p></div>'
         return self.render(req, "Error", body, status)
 
     def static(self, req: Request) -> Response:
@@ -187,9 +189,11 @@ class App:
 
     @route("GET", "/local-help", public=True)
     def local_help(self, req):
-        body = ui.page_header("Open Decision Ledger from your terminal")
-        body += ('<div class="card"><p>The local edition only accepts the private sign-in link that '
-                 '<code>decision-ledger serve</code> prints when it starts. Copy that link into this browser.</p></div>')
+        body = '<div class="narrow">' + ui.page_header("Open Decision Ledger from your terminal")
+        body += ('<div class="card stack"><p>This copy runs on your computer for you alone, so there is no password. '
+                 'Start it from a terminal and it opens here already signed in:</p>'
+                 + ui.command("decision-ledger serve --open") +
+                 '<p class="muted">If it is already running, use the private link it printed when it started.</p></div></div>')
         return self.render(req, "Sign in", body)
 
     @route("GET", "/login", public=True)
@@ -200,13 +204,15 @@ class App:
             return redirect("/setup")
         nxt = req.query.get("next", "/")
         err = f'<div class="flash flash-error" role="alert">{h(error)}</div>' if error else ""
-        signup = '<p>New here? <a href="/signup">Create an account</a></p>' if self.cfg.allow_signup else ""
-        body = f"""<div class="narrow">{ui.page_header("Sign in")}{err}
+        signup = ('<p>New here? <a href="/signup">Create an account</a></p>' if self.cfg.allow_signup else
+                  '<p class="muted">No account? Ask a teammate for an invitation link.</p>')
+        body = f"""<div class="narrow auth">{ui.page_header("Sign in", "Review your team's decisions and connect your coding agents.")}{err}
 <form method="post" action="/login" class="card stack">
 <input type="hidden" name="csrf" value="__PRECSRF__"><input type="hidden" name="next" value="{h(nxt)}">
 {ui.field("email", "Email", type="email", required=True, autocomplete="username")}
 {ui.field("password", "Password", type="password", required=True, autocomplete="current-password")}
-<button class="btn primary" type="submit">Sign in</button></form>{signup}</div>"""
+<button class="btn primary" type="submit">Sign in</button></form>{signup}
+<p class="quiet"><a href="/about">What is Decision Ledger?</a></p></div>"""
         return self.render(req, "Sign in", body, 400 if error else 200)
 
     @route("POST", "/login", public=True)
@@ -238,13 +244,13 @@ class App:
         if not self.needs_setup():
             return redirect("/login")
         err = f'<div class="flash flash-error" role="alert">{h(error)}</div>' if error else ""
-        body = f"""<div class="narrow">{ui.page_header("Set up Decision Ledger", "Create the first administrator account.")}{err}
+        body = f"""<div class="narrow auth">{ui.page_header("Set up Decision Ledger", "Create the first administrator account. You can invite your team afterwards.")}{err}
 <form method="post" action="/setup" class="card stack"><input type="hidden" name="csrf" value="__PRECSRF__">
 {ui.field("setup_token", "Setup token", required=True, help="Printed in the server log at startup, or the value of DL_SETUP_TOKEN.")}
 {ui.field("name", "Your name", required=True, autocomplete="name")}
 {ui.field("email", "Email", type="email", required=True, autocomplete="username")}
 {ui.field("password", "Password", type="password", required=True, autocomplete="new-password", help="At least 10 characters.")}
-{ui.field("org_name", "Organization name", "My team", required=True)}
+{ui.field("org_name", "Organization name", "My team", required=True, help="Your team or company. Projects and members belong to it.")}
 <button class="btn primary" type="submit">Create administrator</button></form></div>"""
         return self.render(req, "Setup", body, 400 if error else 200)
 
@@ -280,8 +286,10 @@ class App:
             except core.NotFound as e:
                 inv_note = f'<div class="flash flash-error" role="alert">{h(e)}</div>'
         err = f'<div class="flash flash-error" role="alert">{h(error)}</div>' if error else ""
-        org_field = "" if invite else ui.field("org_name", "Team or organization name", required=True)
-        body = f"""<div class="narrow">{ui.page_header("Create an account")}{err}{inv_note}
+        org_field = "" if invite else ui.field("org_name", "Team or organization name", required=True,
+                                               help="You can invite teammates once you are in.")
+        sub = "" if invite else "Set up a team in a minute. Next you create a project and connect your coding agent."
+        body = f"""<div class="narrow auth">{ui.page_header("Create an account", sub)}{err}{inv_note}
 <form method="post" action="/signup" class="card stack"><input type="hidden" name="csrf" value="__PRECSRF__">
 <input type="hidden" name="invite" value="{h(invite)}">
 {ui.field("name", "Your name", required=True, autocomplete="name")}
@@ -334,21 +342,62 @@ class App:
         resp.set_cookie("dl_org", str(org_id), secure=self.cfg.secure_cookies)
         return resp
 
+    # ------------------------------------------------------------ signed-out front page
+    def landing(self, req):
+        """What a signed-out visitor to a team server sees first: what this is, and how a team uses it."""
+        join = ('<a class="btn primary big" href="/signup">Create a team</a> <a class="btn big" href="/login">Sign in</a>'
+                if self.cfg.allow_signup else
+                '<a class="btn primary big" href="/login">Sign in</a> <span class="muted">New here? Ask a teammate for an invitation link.</span>')
+        body = f"""<section class="hero"><p class="eyebrow">For teams that build with Claude Code and Codex</p>
+<h1>Your coding agents forget what the team decided. This remembers it for them.</h1>
+<p class="lead">Decision Ledger notices the decisions you make while working with an agent, asks a person to approve them,
+and gives the approved ones to every new session, on every teammate's computer.</p>
+<p class="hero-actions">{join}</p></section>
+<section class="how" aria-labelledby="how-h"><h2 id="how-h">How a team uses it</h2>
+<ol class="howgrid">
+<li><span class="hownum" aria-hidden="true">1</span><h3>Connect once</h3>
+<p>Each developer runs one command in their code folder. It links the folder to a project here and adds the session hooks
+for Claude Code and Codex.</p></li>
+<li><span class="hownum" aria-hidden="true">2</span><h3>Work as usual</h3>
+<p>When a session ends, it is read on the developer's own computer. Sentences like “from now on, use pnpm” or “we decided to drop
+IE11” are sent here as suggestions. The rest of the conversation never leaves the computer.</p></li>
+<li><span class="hownum" aria-hidden="true">3</span><h3>Approve what is right</h3>
+<p>Someone on the team reviews the suggestions: approve, reword or reject. Nothing reaches an agent until a person approves it.</p></li>
+<li><span class="hownum" aria-hidden="true">4</span><h3>Every session starts informed</h3>
+<p>New sessions, and sessions that resume or compact, begin with the project's approved decisions. Each one keeps a link to where it was decided.</p></li>
+</ol></section>
+<section class="sample" aria-labelledby="sample-h"><h2 id="sample-h">What reviewing looks like</h2>
+<div class="samplecard" role="img" aria-label="Example suggestion: Never add an ORM to this project; write SQL by hand. Found in a finished session, with the sentence it came from and Approve and Reject buttons.">
+<p class="dtext">Never add an ORM to this project; write SQL by hand</p>
+<blockquote class="said">no, stop. never add an ORM to this project, write the SQL by hand like the rest of the code</blockquote>
+<p class="dmeta"><span class="badge badge-suggested">Suggested</span> <span class="muted">Found in a finished session · 4 min ago</span>
+<span class="fakebtns"><span class="btn small ok">Approve</span><span class="btn small">Reject</span></span></p></div></section>
+<section class="facts" aria-labelledby="facts-h"><h2 id="facts-h">Worth knowing</h2>
+<ul><li>Secrets, tokens and email addresses are removed from suggestions before they are sent.</li>
+<li>Editing an approved decision sends it back to review; agents stop receiving it until it is approved again.</li>
+<li>Agents are given the decisions. They can still ignore or misread one, so this is a memory, not a guarantee.</li>
+<li>It is open source. You can <a href="/self-hosting">run your own server</a>.</li></ul></section>"""
+        return self.render(req, "Shared memory for coding agents", body, wide=True)
+
     @route("GET", "/about", public=True)
     def about(self, req):
         body = ui.page_header("How Decision Ledger works")
         body += """<div class="card prose">
-<ol>
-<li><strong>Capture.</strong> Add a decision by hand, or import a Claude Code or Codex conversation you choose. Imports suggest
-candidates using local pattern matching. Sending excerpts to an AI provider is optional and off unless an owner consents.</li>
+<p class="lead">Coding agents start every session with no memory of what you and your team already settled. Decision Ledger keeps
+those decisions, has a person approve each one, and hands the approved ones to every new session.</p>
+<ol class="longsteps">
+<li><strong>Connect.</strong> One command in a code folder links it to a project and adds the session hooks that Claude Code and
+Codex document.</li>
+<li><strong>Capture.</strong> When a session ends or is compacted, the conversation is read on the developer's computer.
+Sentences that look like decisions become <em>suggestions</em>. On a team server only those sentences are sent, with secrets and
+email addresses removed. You can also add a decision by hand or import a conversation file you choose.</li>
 <li><strong>Review.</strong> A person approves or rejects each item. Suggestions and pending items are never given to agents.
-Editing an approved decision sends it back to review, and it stops being given to agents until it is approved again.</li>
-<li><strong>Trace.</strong> Each decision keeps its source reference and excerpt. Sources from local transcript files can be
-re-checked; manual references and uploaded files are marked as unverified.</li>
-<li><strong>Supply.</strong> Claude Code and Codex <code>SessionStart</code> hooks add the approved decisions to the agent's context
-at startup, resume, <code>/clear</code> and after compaction. You can also export them to <code>AGENTS.md</code> or
-<code>CLAUDE.md</code>.</li>
+Editing an approved decision sends it back to review.</li>
+<li><strong>Supply.</strong> At session start, resume, <code>/clear</code> and after compaction, the hook adds the project's approved
+decisions to the agent's context. You can also export them to <code>AGENTS.md</code> or <code>CLAUDE.md</code>.</li>
 </ol>
+<p>Each decision keeps a reference to where it was made and an excerpt. Sources from files that are still on the same computer can be
+re-checked; typed references and excerpts sent from another computer are marked as unverified.</p>
 <p>An agent can still ignore or misread a decision. Decision Ledger makes the decisions available; it cannot make an agent follow them.</p>
 </div>"""
         return self.render(req, "How it works", body)
@@ -375,30 +424,93 @@ docker compose logs app  # shows the setup token if you did not set one</code></
         return self.render(req, "Self-hosting", body)
 
     # ------------------------------------------------------------ projects
+    def _local_connections(self) -> dict[str, list[dict]]:
+        """Local edition: code folders whose agent hooks loaded a project from this ledger, read from the hook log."""
+        import os
+        out: dict[str, dict] = {}
+        try:
+            mine = os.path.abspath(self.cfg.db_path)
+            for r in integrations.last_hook_runs(400):
+                if r.get("status") != "ok" or r.get("agent") not in ("claude", "codex") or not r.get("cwd"):
+                    continue
+                link = integrations.find_link(r["cwd"])
+                if not link or link[1].get("server") or not link[1].get("project"):
+                    continue
+                root = str(link[0])
+                if os.path.abspath(integrations._link_db_path(link[0], link[1], self.cfg)) != mine:
+                    continue
+                c = out.setdefault(root, {"id": None, "name": root, "slug": link[1]["project"], "agents": set(), "last_used_at": 0,
+                                          "user_name": "", "scope": "local"})
+                c["agents"].add("Claude Code" if r["agent"] == "claude" else "Codex")
+                c["last_used_at"] = max(c["last_used_at"], int(r.get("at") or 0))
+        except Exception:  # the log is a convenience; never break a page over it
+            return {}
+        by_slug: dict[str, list[dict]] = {}
+        for c in sorted(out.values(), key=lambda c: -c["last_used_at"]):
+            by_slug.setdefault(c["slug"], []).append(c)
+        return by_slug
+
+    def _connections(self, a, p) -> list[dict]:
+        if self.cfg.multi_user:
+            return core.project_connections(self.db, a, p)
+        return self._local_connections().get(p["slug"], [])
+
     @route("GET", "/")
     def home(self, req):
         a = req.state.get("actor")
         if not a:
-            body = ui.page_header("No organization") + '<div class="card"><p>You are not a member of an organization. Ask an administrator for an invitation link.</p></div>'
+            body = ui.page_header("You are not on a team yet") + ('<div class="card"><p>Ask a teammate for an invitation link, '
+                                                                  'then open it while signed in.</p></div>')
             return self.render(req, "Projects", body)
-        projects = core.list_projects(self.db, a, include_archived=req.query.get("archived") == "1")
-        new_btn = ('<a class="btn primary" href="/projects/new">New project</a>' if a.is_org_admin else "")
-        body = ui.page_header("Projects", f"{h(req.state['org']['name'])}", new_btn)
-        if not projects:
-            body += ui.empty_state("No projects yet", "A project holds the decisions for one codebase. Create one, then add decisions or import a conversation.",
-                                   new_btn)
+        show_archived = req.query.get("archived") == "1"
+        projects = core.list_projects(self.db, a, include_archived=show_archived)
+        if self.cfg.multi_user:
+            seen = {r["project_id"]: r["seen"] for r in self.db.execute(
+                """SELECT project_id, max(coalesce(last_used_at,0)) seen FROM api_tokens
+                   WHERE org_id=? AND revoked_at IS NULL AND project_id IS NOT NULL GROUP BY project_id""", (a.org_id,))}
+            connected = {p["id"]: bool(seen.get(p["id"])) for p in projects}
         else:
-            cards = []
-            for p in projects:
-                arch = ' <span class="badge badge-rejected">Archived</span>' if p["archived_at"] else ""
-                review = (f'<span class="count count-review">{p["to_review"]} to review</span>' if p["to_review"] else
-                          '<span class="count">Nothing to review</span>')
-                cards.append(f"""<li class="pcard"><a href="/p/{h(p['slug'])}"><h2>{h(p['name'])}{arch}</h2>
-<p>{h(p['description']) or '<span class="muted">No description</span>'}</p>
-<p class="meta"><span class="count count-ok">{p['approved']} approved</span> {review} <span class="muted">· your role: {h(p['role'])}</span></p></a></li>""")
-            body += f'<ul class="pgrid">{"".join(cards)}</ul>'
-            body += ('<p><a href="/?archived=1">Show archived projects</a></p>' if req.query.get("archived") != "1"
-                     else '<p><a href="/">Hide archived projects</a></p>')
+            local = self._local_connections()
+            connected = {p["id"]: bool(local.get(p["slug"])) for p in projects}
+        if not projects and not show_archived:
+            if not a.is_org_admin:
+                body = ui.page_header("Projects", h(req.state["org"]["name"]))
+                body += ui.empty_state("No projects for you yet", "A team owner or admin needs to add you to a project.")
+                return self.render(req, "Projects", body)
+            body = f"""<div class="welcome">{ui.page_header("Start with one codebase", "A project holds the decisions for one codebase. You can add more later.")}
+<form method="post" action="/projects/new" class="card stack">{ui.csrf_field(req.state['csrf'])}
+{ui.field("name", "Project name", required=True, maxlength=120, help="Usually the name of the repository, for example “checkout-service”.")}
+{self._capture_choice()}
+<button class="btn primary" type="submit">Create project</button></form>
+<div class="next3"><h2>What happens next</h2>
+<ol><li><strong>Connect your coding agent</strong> with one command in your code folder.</li>
+<li><strong>Work as usual.</strong> Decisions you make in sessions show up here as suggestions.</li>
+<li><strong>Approve the right ones.</strong> Every new session then starts with them.</li></ol></div></div>"""
+            return self.render(req, "Projects", body)
+        new_btn = ('<a class="btn primary" href="/projects/new">New project</a>' if a.is_org_admin else "")
+        waiting = sum(p["to_review"] for p in projects if not p["archived_at"])
+        sub = h(req.state["org"]["name"]) if self.cfg.multi_user else ""
+        if waiting:
+            sub += (" · " if sub else "") + f"{ui.plural(waiting, 'decision')} waiting for review"
+        body = ui.page_header("Projects", sub, new_btn)
+        cards = []
+        for p in projects:
+            arch = ' <span class="badge badge-rejected">Archived</span>' if p["archived_at"] else ""
+            if p["to_review"]:
+                review = f'<span class="pill pill-review">{p["to_review"]} to review</span>'
+            elif p["approved"]:
+                review = '<span class="pill">All reviewed</span>'
+            else:
+                review = '<span class="pill">No decisions yet</span>'
+            conn = ("" if connected.get(p["id"]) or p["archived_at"] else
+                    '<span class="pill pill-warn">No agent connected</span>')
+            cards.append(f"""<li class="pcard"><a href="/p/{h(p['slug'])}"><h2>{h(p['name'])}{arch}</h2>
+<p class="pdesc">{h(ui.clip(p['description'], 110)) or '<span class="muted">No description</span>'}</p>
+<p class="pstats">{review}{conn}</p>
+<p class="pfoot">{ui.plural(p['approved'], 'approved decision')}</p></a></li>""")
+        body += f'<ul class="pgrid">{"".join(cards)}</ul>' if cards else ui.empty_state("No projects", "Nothing to show here.")
+        body += ('<p class="quiet"><a href="/?archived=1">Show archived projects</a></p>' if not show_archived
+                 else '<p class="quiet"><a href="/">Hide archived projects</a></p>')
         return self.render(req, "Projects", body)
 
     @route("GET", "/projects/new")
@@ -407,101 +519,190 @@ docker compose logs app  # shows the setup token if you did not set one</code></
         body = f"""<div class="narrow">{ui.page_header("New project", crumbs=[("/", "Projects")])}{err}
 <form method="post" action="/projects/new" class="card stack">{ui.csrf_field(req.state['csrf'])}
 {ui.field("name", "Project name", required=True, maxlength=120)}
-{ui.field("description", "Description", textarea=True, rows=3, maxlength=1000)}
+{ui.field("description", "Description (optional)", textarea=True, rows=3, maxlength=1000)}
+{self._capture_choice()}
 <button class="btn primary" type="submit">Create project</button></form></div>"""
         return self.render(req, "New project", body, 400 if error else 200)
+
+    def _capture_choice(self) -> str:
+        where = ("read on each developer's computer, and only sentences that look like decisions are sent here, with secrets removed"
+                 if self.cfg.multi_user else "scanned on this computer; nothing is sent anywhere")
+        return ui.checkbox("auto_capture", "Suggest decisions from finished Claude Code and Codex sessions", True,
+                           help=f"Recommended. When a session in a connected folder ends, its conversation is {where}. "
+                                "Nothing reaches an agent until someone approves it. You can change this later.")
 
     @route("POST", "/projects/new")
     def project_new(self, req):
         try:
-            p = core.create_project(self.db, self.actor(req), req.form.get("name", ""), req.form.get("description", ""),
+            a = self.actor(req)
+            p = core.create_project(self.db, a, req.form.get("name", ""), req.form.get("description", ""),
                                     check_limit=self.limit_checker)
+            if req.form.get("auto_capture") == "1":
+                core.update_project_settings(self.db, a, p, auto_capture=1)
         except (core.Invalid, core.LimitReached) as e:
             return self.project_new_form(req, str(e))
-        self.flash(req, "ok", f"Created project {p['name']}.")
         return redirect(f"/p/{p['slug']}")
 
     def _project(self, req, slug):
         return core.get_project(self.db, self.actor(req), slug)
 
-    def _tabs(self, p, active: str, counts: dict) -> str:
-        tabs = [("review", "To review", counts["suggested"] + counts["pending"]), ("approved", "Approved", counts["approved"]),
-                ("rejected", "Rejected", counts["rejected"]), ("archived", "Archived", counts["archived"]), ("all", "All", None)]
-        items = "".join(f'<li><a href="/p/{h(p["slug"])}?view={k}"{" aria-current=page" if k == active else ""}>{t}'
-                        f'{f" <span class=tabcount>{n}</span>" if n is not None else ""}</a></li>' for k, t, n in tabs)
-        return f'<nav aria-label="Decision views" class="tabs"><ul>{items}</ul></nav>'
-
-    def _project_actions(self, req, p) -> str:
+    def _head(self, req, p, active: str, q: str = "") -> tuple[str, dict, list[dict]]:
+        """The project header shared by its four sections. Returns (html, counts, connections)."""
         a = self.actor(req)
-        acts = []
+        c = core.counts(self.db, a, p)
+        conns = self._connections(a, p)
+        connected = any(x["last_used_at"] for x in conns)
+        html = ui.project_header(p, active, c, can_manage=core.can(self.db, a, p, "manage"), connected=connected, q=q)
+        if p["archived_at"]:
+            html += '<div class="flash flash-warn" role="status">This project is archived. Its decisions are not given to agents.</div>'
+        return html, c, conns
+
+    def _add_actions(self, req, p) -> str:
+        a = self.actor(req)
+        acts = ""
         if core.can(self.db, a, p, "create"):
-            acts.append(f'<a class="btn primary" href="/p/{h(p["slug"])}/new">New decision</a>')
+            acts += f'<a class="btn small" href="/p/{h(p["slug"])}/new">Add a decision</a>'
         if core.can(self.db, a, p, "import"):
-            acts.append(f'<a class="btn" href="/p/{h(p["slug"])}/import">Import conversation</a>')
-        acts.append(f'<a class="btn" href="/p/{h(p["slug"])}/agents">Connect agents</a>')
-        if core.can(self.db, a, p, "manage"):
-            acts.append(f'<a class="btn" href="/p/{h(p["slug"])}/settings">Settings</a>')
-        return "".join(acts)
+            acts += f'<a class="btn small ghost" href="/p/{h(p["slug"])}/import">Import a conversation</a>'
+        return acts
+
+    def _dcard(self, req, p, r, *, back: str, can_review: bool, selectable: bool) -> str:
+        verifs = (r["verifications"] or "").split(",")
+        problem = next((v for v in ("changed", "unavailable") if v in verifs), "")
+        waiting = r["status"] in ("suggested", "pending") and not r["archived_at"]
+        acts = ""
+        if can_review and waiting:
+            acts = (ui.post_button(f"/d/{r['id']}/approve", "Approve", req.state["csrf"], cls="btn small ok",
+                                   extra={"back": back}, aria=f"Approve decision {r['id']}") +
+                    ui.post_button(f"/d/{r['id']}/reject", "Reject", req.state["csrf"], cls="btn small",
+                                   extra={"back": back}, aria=f"Reject decision {r['id']}"))
+        origin = ui.ORIGIN_LABEL.get(r["origin"], r["origin"])
+        if r["origin"] == "manual" and r.get("created_by_name") and self.cfg.multi_user:
+            origin = f"Added by {r['created_by_name']}"
+        bits = [h(origin)]
+        if r["revision"] > 1:
+            bits.append("edited")
+        bits.append(ui.ago(r["updated_at"]))
+        said = ""
+        ex = ui.clip(r.get("first_excerpt") or "", 260)
+        if waiting and ex and ex.strip("… ").lower() != r["text"].strip().lower():
+            said = f'<blockquote class="said"><span class="sr-only">From the conversation: </span>{h(ex)}</blockquote>'
+        sel = (f'<input class="dsel" type="checkbox" name="ids" value="{r["id"]}" form="bulk" aria-label="Select decision {r["id"]}">'
+               if selectable else "")
+        warn = f" {ui.verif_badge(problem)}" if problem else ""
+        arch = ' <span class="badge badge-rejected">Archived</span>' if r["archived_at"] else ""
+        return f"""<li class="dcard status-{h(r['status'])}">{sel}
+<div class="dmain"><p class="dtext"><a href="/d/{r['id']}">{h(r['text'])}</a></p>{said}
+<p class="dmeta">{ui.badge(r['status'])}{arch}{warn} <span class="muted">{' · '.join(bits)}</span></p></div>
+<div class="dact">{acts}<a class="btn small ghost" href="/d/{r['id']}">Open<span class="sr-only"> decision {r['id']}</span></a></div></li>"""
 
     @route("GET", "/p/(?P<slug>[a-z0-9\\-]+)")
     def project_page(self, req, slug):
         a = self.actor(req)
         p = self._project(req, slug)
+        q = req.query.get("q", "").strip()
         view = req.query.get("view", "review")
-        q = req.query.get("q", "")
-        c = core.counts(self.db, a, p)
-        if view == "review" and not q and c["suggested"] + c["pending"] == 0 and c["approved"]:
-            view = "approved"
-        status = {"approved": "approved", "rejected": "rejected"}.get(view)
-        rows = core.list_decisions(self.db, a, p, status=status, q=q, archived=(view == "archived"))
-        if view == "review":
-            rows = [r for r in rows if r["status"] in ("suggested", "pending")]
+        if view not in ("review", "approved", "rejected", "archived", "all"):
+            view = "review"
+        if q:
+            view = "all"
+        head, c, conns = self._head(req, p, "review" if view == "review" else "decisions", q)
+        connected = any(x["last_used_at"] for x in conns)
         can_review = core.can(self.db, a, p, "review")
-        arch = '<div class="flash flash-warn" role="status">This project is archived. Its decisions are not given to agents.</div>' if p["archived_at"] else ""
-        body = ui.page_header(p["name"], h(p["description"]), self._project_actions(req, p), crumbs=[("/", "Projects")]) + arch
-        body += self._tabs(p, view, c)
-        body += f"""<form method="get" action="/p/{h(p['slug'])}" class="search" role="search">
-<input type="hidden" name="view" value="{h(view)}"><label for="q" class="sr-only">Search decisions</label>
-<input id="q" name="q" type="search" value="{h(q)}" placeholder="Search text, sources and excerpts">
-<button class="btn" type="submit">Search</button>{f'<a class="btn ghost" href="/p/{h(p["slug"])}?view={h(view)}">Clear</a>' if q else ''}</form>"""
-        if not rows:
-            msg = {"review": "Nothing is waiting for review.", "approved": "No approved decisions yet. Approved decisions are what agents receive."}.get(view, "No decisions here.")
-            if q:
-                msg = "No decisions match your search."
-            body += ui.empty_state("Nothing here", h(msg))
-        else:
-            items = []
-            reviewable = [r for r in rows if r["status"] in ("suggested", "pending") and not r["archived_at"]] if can_review else []
-            reviewable_ids = {r["id"] for r in reviewable}
-            if reviewable:
-                back = f"/p/{p['slug']}?view={view}" + (f"&q={urllib.parse.quote(q)}" if q else "")
-                all_ids = ",".join(str(r["id"]) for r in reviewable)
-                body += f"""<form id="bulk" method="post" action="/p/{h(p['slug'])}/bulk" class="bulkbar" aria-label="Review several at once">
+        ps = h(p["slug"])
+        total = sum(c.values())
+        body = head
+        back = f"/p/{p['slug']}" + (f"?view={view}" if view != "review" else "") + (f"&q={urllib.parse.quote(q)}" if q else "")
+
+        if view == "review":
+            rows = [r for r in core.list_decisions(self.db, a, p) if r["status"] in ("suggested", "pending")]
+            if total == 0:
+                return self.render(req, p["name"], body + self._getting_started(req, p, connected))
+            if not rows:
+                lead = "Agents are given" if connected else "This project has"
+                note = (f'{lead} {ui.plural(c["approved"], "approved decision")}{" from this project" if connected else ""}. '
+                        f'<a href="/p/{ps}?view=approved">See {"it" if c["approved"] == 1 else "them"}</a>'
+                        ) if c["approved"] else "There are no approved decisions yet."
+                body += ui.empty_state("Nothing to review", note, self._add_actions(req, p))
+                if not connected and not p["archived_at"]:
+                    body += (f'<div class="callout"><p><strong>No agent is connected to this project yet.</strong> Until one is, '
+                             f'nothing new arrives here and no session receives these decisions.</p>'
+                             f'<a class="btn primary small" href="/p/{ps}/agents">Connect an agent</a></div>')
+                return self.render(req, p["name"], body)
+            body += (f'<div class="sechead"><div><h2>{ui.plural(len(rows), "decision")} waiting for you</h2>'
+                     f'<p class="muted">Approve what the team really decided. Reject the rest; rejected items are not suggested again.</p></div>'
+                     f'<div class="actions">{self._add_actions(req, p)}</div></div>')
+            if can_review:
+                all_ids = ",".join(str(r["id"]) for r in rows)
+                body += f"""<form id="bulk" method="post" action="/p/{ps}/bulk" class="bulkbar" aria-label="Review several at once">
 {ui.csrf_field(req.state['csrf'])}<input type="hidden" name="back" value="{h(back)}"><input type="hidden" name="shown" value="{h(all_ids)}">
 <label class="check"><input type="checkbox" data-select-all="bulk"> Select all</label> <span class="muted" data-selected-count aria-live="polite"></span>
 <button class="btn small ok" type="submit" name="action" value="approve">Approve selected</button>
 <button class="btn small" type="submit" name="action" value="reject">Reject selected</button>
-<button class="btn small ghost" type="submit" name="action" value="reject-shown" data-confirm="Reject all {len(reviewable)} shown? Rejected items are not suggested again, and you can still approve them later from the Rejected tab.">Reject all {len(reviewable)} shown</button>
+<button class="btn small ghost" type="submit" name="action" value="reject-shown" data-confirm="Reject all {len(rows)} shown? Rejected items are not suggested again, and you can still approve them later from Decisions, under Rejected.">Reject all {len(rows)} shown</button>
 </form>"""
-            for r in rows:
-                verifs = (r["verifications"] or "").split(",")
-                worst = next((v for v in ("changed", "unavailable", "unverifiable", "verified") if v in verifs), "unverifiable")
-                acts = ""
-                if can_review and r["status"] in ("suggested", "pending") and not r["archived_at"]:
-                    acts = (ui.post_button(f"/d/{r['id']}/approve", "Approve", req.state["csrf"], cls="btn small ok",
-                                           extra={"back": f"/p/{p['slug']}?view={view}"}, aria=f"Approve decision {r['id']}") +
-                            ui.post_button(f"/d/{r['id']}/reject", "Reject", req.state["csrf"], cls="btn small",
-                                           extra={"back": f"/p/{p['slug']}?view={view}"}, aria=f"Reject decision {r['id']}"))
-                origin = {"import_heuristic": "Detected in import", "import_ai": "AI suggestion", "legacy": "Migrated from v1",
-                          "sync": "Synced", "manual": "Added by hand"}.get(r["origin"], r["origin"])
-                sel = (f'<input class="dsel" type="checkbox" name="ids" value="{r["id"]}" form="bulk" aria-label="Select decision {r["id"]}">'
-                       if r["id"] in reviewable_ids else "")
-                items.append(f"""<li class="dcard status-{h(r['status'])}">{sel}
-<div class="dmain"><p class="dmeta">{ui.badge(r['status'])} {ui.injected_note(r)} {ui.verif_badge(worst)} <span class="muted">{h(origin)} · #{r['id']} rev {r['revision']} · updated {ui.day(r['updated_at'])}</span></p>
-<p class="dtext"><a href="/d/{r['id']}">{h(r['text'])}</a></p></div>
-<div class="dact">{acts}<a class="btn small ghost" href="/d/{r['id']}">Details<span class="sr-only"> for decision {r['id']}</span></a></div></li>""")
+            else:
+                body += '<p class="muted">You can read these, but only reviewers and maintainers can approve or reject.</p>'
+            items = [self._dcard(req, p, r, back=back, can_review=can_review, selectable=can_review) for r in rows]
+            body += f'<ul class="dlist">{"".join(items)}</ul>'
+            return self.render(req, p["name"], body)
+
+        status = {"approved": "approved", "rejected": "rejected"}.get(view)
+        rows = core.list_decisions(self.db, a, p, status=status, q=q, archived=(view == "archived"))
+        if view == "all" and q:
+            rows += core.list_decisions(self.db, a, p, q=q, archived=True)
+        chips = [("approved", "Approved", c["approved"]), ("rejected", "Rejected", c["rejected"]),
+                 ("archived", "Archived", c["archived"]), ("all", "Everything", None)]
+        chip_html = "".join(
+            f'<li><a href="/p/{ps}?view={k}"{" aria-current=page" if k == view and not q else ""}>{t}'
+            f'{f" <span class=tabcount>{n}</span>" if n is not None else ""}</a></li>' for k, t, n in chips)
+        if q:
+            title = f'{ui.plural(len(rows), "result")} for “{h(q)}”'
+            lead = f'Searched decision text, sources and excerpts. <a href="/p/{ps}?view=approved">Clear search</a>'
+        else:
+            title, lead = {
+                "approved": ("What agents are told", f'Every new session in a connected folder starts with these. '
+                                                     f'<a href="/p/{ps}/agents#preview">See the exact text</a>'),
+                "rejected": ("Rejected", "Turned down by a reviewer. Similar sentences are not suggested again."),
+                "archived": ("Archived", "Kept for the record. Agents do not receive archived decisions."),
+                "all": ("Everything", "All decisions in this project, whatever their state."),
+            }[view]
+        body += (f'<div class="sechead"><div><h2>{title}</h2><p class="muted">{lead}</p></div>'
+                 f'<div class="actions">{self._add_actions(req, p)}</div></div>'
+                 f'<nav aria-label="Decision filter" class="chips"><ul>{chip_html}</ul></nav>')
+        if view == "approved" and rows and not connected and not p["archived_at"] and not q:
+            body += (f'<div class="callout"><p><strong>No agent is connected yet</strong>, so no session receives these decisions.</p>'
+                     f'<a class="btn primary small" href="/p/{ps}/agents">Connect an agent</a></div>')
+        if not rows:
+            msg = {"approved": "No approved decisions yet. Approve something in Review and it appears here.",
+                   "rejected": "Nothing has been rejected.", "archived": "Nothing is archived."}.get(view, "No decisions here.")
+            if q:
+                msg = "No decisions match your search."
+            body += ui.empty_state("Nothing here", h(msg))
+        else:
+            items = [self._dcard(req, p, r, back=back, can_review=can_review, selectable=False) for r in rows]
             body += f'<ul class="dlist">{"".join(items)}</ul>'
         return self.render(req, p["name"], body)
+
+    def _getting_started(self, req, p, connected: bool) -> str:
+        ps = h(p["slug"])
+        capture_on = bool(p["auto_capture"])
+        who = "your coding agent" if not self.cfg.multi_user else "your coding agents"
+        s1 = (f'<p>A folder on a computer is linked to this project.</p>' if connected else
+              f'<p>Run one command in your code folder. It links the folder to this project and adds the session hooks for '
+              f'Claude Code and Codex.</p><p><a class="btn primary" href="/p/{ps}/agents">Connect an agent</a></p>')
+        if capture_on:
+            s2 = ('<p>When a session ends, sentences that look like decisions (“from now on…”, “we decided…”, “don’t use…”) '
+                  'arrive here as suggestions.</p>')
+        else:
+            s2 = (f'<p>Suggestions from finished sessions are switched off for this project, so decisions are only added by hand '
+                  f'or by importing a conversation. You can switch them on under <a href="/p/{ps}/agents">Connect</a>.</p>')
+        s3 = '<p>You approve what the team really decided. Every new session then starts with the approved decisions.</p>'
+        steps = ui.steps([("done" if connected else "now", f"Connect {who}", s1),
+                          ("now" if connected else "later", "Work as usual", s2),
+                          ("later", "Approve what is right", s3)])
+        return (f'<section class="started" aria-labelledby="gs-h"><h2 id="gs-h">Get this project going</h2>{steps}'
+                f'<p class="quiet">Want something in here right now? {self._add_actions(req, p)}</p></section>')
 
     @route("GET", "/p/(?P<slug>[a-z0-9\\-]+)/new")
     def decision_new_form(self, req, slug, error="", values=None):
@@ -557,7 +758,7 @@ docker compose logs app  # shows the setup token if you did not set one</code></
         elif d["archived_at"]:
             state = '<div class="flash flash-warn" role="status">Archived. Agents do not receive archived decisions.</div>'
         elif d["status"] == "suggested":
-            state = '<div class="flash flash-warn" role="status">Suggestion from an import. Not reviewed by a person yet; agents do not receive it.</div>'
+            state = '<div class="flash flash-warn" role="status">Suggestion found in a conversation. Nobody has reviewed it yet, so agents do not receive it.</div>'
         elif d["status"] == "pending":
             state = '<div class="flash flash-warn" role="status">Pending review. Agents do not receive it until it is approved.</div>'
         else:
@@ -568,6 +769,8 @@ docker compose logs app  # shows the setup token if you did not set one</code></
             loc_bits = []
             if loc.get("path"):
                 loc_bits.append(f'File: <code>{h(loc["path"])}</code>')
+            elif loc.get("filename") and d["origin"] == "capture":
+                loc_bits.append(f'Session file: <code>{h(loc["filename"])}</code> (stays on that computer)')
             elif loc.get("filename"):
                 loc_bits.append(f'Uploaded file: <code>{h(loc["filename"])}</code> (not kept)')
             for k, label in (("line", "Line"), ("message_id", "Message id"), ("session_id", "Session"), ("legacy_id", "v1 decision id")):
@@ -583,15 +786,16 @@ docker compose logs app  # shows the setup token if you did not set one</code></
 <p>{ui.verif_badge(s['verification'])} <span class="muted">{h(s['verification_note'])}{(' Checked ' + ui.when(s['verified_at'])) if s['verified_at'] else ''}</span></p>
 <p class="loc">{' · '.join(loc_bits)}</p>{excerpt}{recheck}</li>""")
         revs = "".join(f"""<li><span class="muted">{ui.when(r['changed_at'])}</span> · rev {r['revision']} · {ui.badge(r['status'])} · {h(r['changed_by_name'] or 'system')}
-{f'<span class="muted">— {h(r["note"])}</span>' if r['note'] else ''}<details><summary>Text at this point</summary><p>{h(r['text'])}</p></details></li>"""
+{f'<span class="muted">— {h(r["note"])}</span>' if r['note'] else ''}<details><summary>Text at this revision</summary><p>{h(r['text'])}</p></details></li>"""
                        for r in d["revisions"])
-        body = ui.page_header(f"Decision #{d['id']}", f"{ui.badge(d['status'])} {ui.injected_note(d)} revision {d['revision']}",
-                              "".join(acts), crumbs=[("/", "Projects"), (f"/p/{p['slug']}", p["name"])])
+        body = ui.page_header(f"Decision #{d['id']}", f"{ui.badge(d['status'])} {ui.injected_note(d)} · revision {d['revision']}",
+                              crumbs=[("/", "Projects"), (f"/p/{p['slug']}", p["name"])])
         body += state
-        body += f'<section class="card" aria-labelledby="dtext-h"><h2 id="dtext-h" class="sr-only">Decision text</h2><p class="bigtext">{h(d["text"])}</p>'
+        body += f'<section class="card decision" aria-labelledby="dtext-h"><h2 id="dtext-h" class="sr-only">Decision text</h2><p class="bigtext">{h(d["text"])}</p>'
         if d["rationale"]:
             body += f'<p class="rationale"><strong>Rationale:</strong> {h(d["rationale"])}</p>'
-        body += f'<p class="muted">Created {ui.when(d["created_at"])} by {h(d["created_by_name"] or "unknown")}</p></section>'
+        body += f'<p class="muted">Created {ui.ago(d["created_at"])} by {h(d["created_by_name"] or "unknown")}</p>'
+        body += f'<div class="actionbar">{"".join(acts)}</div></section>'
         body += f'<section class="card" aria-labelledby="src-h"><h2 id="src-h">Sources</h2><ul class="sources">{"".join(srcs)}</ul></section>'
         body += f'<section class="card" aria-labelledby="hist-h"><h2 id="hist-h">History</h2><ul class="history">{revs}</ul></section>'
         return self.render(req, f"Decision #{d['id']}", body)
@@ -763,65 +967,138 @@ Limit {self.cfg.max_upload_mb} MB.</p></div>
         return redirect(f"/p/{p['slug']}?view=review")
 
     # ------------------------------------------------------------ agents
+    def _install_command(self) -> str:
+        src = self.cfg.source_url
+        return f'pip install "git+{src}"' if src.startswith("https://") else "pip install decision-ledger"
+
     @route("GET", "/p/(?P<slug>[a-z0-9\\-]+)/agents")
     def agents_page(self, req, slug, new_token=""):
         a = self.actor(req)
         p = self._project(req, slug)
+        head, c, conns = self._head(req, p, "connect")
+        ps = h(p["slug"])
+        csrf = req.state["csrf"]
         payload = core.context_payload(self.db, a, p)
         text = core.render_context(payload, footer_cmd=f"decision-ledger export --project {p['slug']}")
         base = self.cfg.base_url or f"{req.scheme}://{req.host}"
-        tok = ""
-        if new_token:
-            tok = (f'<div class="flash flash-ok" role="status"><p>New read-only token (shown once):</p>'
-                   f'<p><code class="token" data-copy>{h(new_token)}</code></p></div>')
-        if self.cfg.edition == "local":
-            capture = ("on: finished sessions in linked folders add suggestions here" if p["auto_capture"]
-                       else "off for this project")
-            setup = f"""<ol class="steps"><li>Open a terminal in the code folder you work on with Claude Code or Codex, and run:
-<pre><code>decision-ledger setup --name "{h(p['name'])}"</code></pre>
-This connects the folder to this project, adds the hooks for every agent found on this computer, and turns on suggestions
-from finished sessions. Add <code>--no-capture</code> to leave suggestions off.</li>
-<li>Start a new agent session in that folder. It begins with the approved decisions below.</li>
-<li>Check what agents will receive, and recent hook runs: <pre><code>decision-ledger context
-decision-ledger doctor</code></pre></li></ol>
-<p class="muted">Suggestions from finished sessions are {h(capture)}. Change this in <a href="/p/{h(p['slug'])}/settings">Settings</a>.</p>"""
+        can_manage = core.can(self.db, a, p, "manage")
+        can_write = core.can(self.db, a, p, "create")
+        capture_on = bool(p["auto_capture"])
+        body = head
+
+        # 1. Who is connected
+        if conns:
+            lis = []
+            for x in conns:
+                if self.cfg.multi_user:
+                    seen = f"last used {ui.ago(x['last_used_at'])}" if x["last_used_at"] else "not used yet"
+                    what = "reads decisions, sends suggestions" if x["scope"] == "write" else "reads decisions only"
+                    mine = x["user_id"] == a.user_id or a.is_org_admin
+                    rm = ui.post_button(f"/tokens/{x['id']}/revoke", "Disconnect", csrf, cls="btn small ghost danger",
+                                        extra={"back": f"/p/{p['slug']}/agents"}, aria=f"Disconnect {x['name']}") if mine else ""
+                    lis.append(f'<li><span class="dot{" dot-on" if x["last_used_at"] else ""}" aria-hidden="true"></span>'
+                               f'<div><strong>{h(x["name"])}</strong><br><span class="muted">{h(x["user_name"])} · {what} · {seen}</span></div>{rm}</li>')
+                else:
+                    lis.append(f'<li><span class="dot dot-on" aria-hidden="true"></span><div><strong><code>{h(x["name"])}</code></strong><br>'
+                               f'<span class="muted">{h(" and ".join(sorted(x["agents"])))} · last session started {ui.ago(x["last_used_at"])}</span></div></li>')
+            status = f'<ul class="conns">{"".join(lis)}</ul>'
         else:
-            setup = f"""<ol class="steps"><li>Create a read-only API token for this project:
-{ui.post_button(f"/p/{p['slug']}/tokens", "Create read-only token", req.state['csrf'], cls="btn small")}</li>
-<li>On each developer machine, install the command-line tool and run in the project folder:
-<pre><code>decision-ledger login --server {h(base)}
-decision-ledger link {h(p['slug'])} --server {h(base)}
-decision-ledger install claude
-decision-ledger install codex</code></pre></li>
-<li>The hook fetches approved decisions at each session start and after compaction. If the server is unreachable it uses the last
-cached copy and says so. <code>decision-ledger sync pull</code> refreshes the cache.</li></ol>"""
-        body = ui.page_header("Connect agents", "Give approved decisions to Claude Code and Codex.",
-                              crumbs=[("/", "Projects"), (f"/p/{p['slug']}", p["name"])])
-        body += tok
-        body += f"""<section class="card prose" aria-labelledby="how-h"><h2 id="how-h">Automatic: session hooks</h2>
-<p>Both agents document a <code>SessionStart</code> hook. Decision Ledger's hook runs at startup, resume, <code>/clear</code> and after
-context compaction, and adds the text below to the agent's context. Claude Code limits hook context to 10,000 characters;
-Decision Ledger keeps within that and lists how many decisions were left out. Agents may still not follow a decision.</p>{setup}</section>
-<section class="card" aria-labelledby="prev-h"><h2 id="prev-h">Exactly what agents receive now</h2>
-<p class="muted">{len(payload['decisions'])} approved decision(s) · {len(text):,} of {core.CONTEXT_CHAR_LIMIT:,} characters</p>
-<pre class="preview" tabindex="0" aria-label="Context preview">{h(text)}</pre>
-<p><button class="btn small" type="button" data-copy-target=".preview">Copy</button></p></section>
-<section class="card prose" aria-labelledby="man-h"><h2 id="man-h">Manual: export or reload</h2>
-<p>If hooks are unavailable (for example an older agent version, a Codex folder that is not trusted, or a managed policy that allows
-only administrator hooks), use one of these:</p>
-<p><a class="btn small" href="/p/{h(p['slug'])}/export.md" download>Download as Markdown</a>
-<a class="btn small" href="/p/{h(p['slug'])}/export.json" download>Download JSON</a></p>
-<ul><li>Write them into <code>AGENTS.md</code> (Codex) or <code>CLAUDE.md</code> (Claude Code):
+            status = ('<p class="muted">Nothing is connected yet. Until a folder is connected, no session receives this project\'s '
+                      'decisions and no suggestions arrive.</p>')
+        thing = "computers" if self.cfg.multi_user else "folders"
+        body += f'<section class="card" aria-labelledby="conn-h"><h2 id="conn-h">Connected {thing}</h2>{status}</section>'
+
+        # 2. How to connect
+        if self.cfg.edition == "local":
+            capture = ("on: finished sessions in linked folders add suggestions here" if capture_on else "off for this project")
+            setup = ui.steps([
+                ("now", "Run this in the code folder you work on",
+                 ui.command(f'decision-ledger setup --name "{p["name"]}"') +
+                 '<p class="muted">It links the folder to this project, adds the hooks for every agent found on this computer, and '
+                 'turns on suggestions from finished sessions. Add <code>--no-capture</code> to leave suggestions off.</p>'),
+                ("later", "Start a new Claude Code or Codex session there",
+                 '<p class="muted">It begins with the approved decisions shown below. Claude Code may ask you once to review the new '
+                 'hooks in <code>/hooks</code>; Codex asks you to trust them.</p>'),
+                ("later", "Not working?", ui.command("decision-ledger doctor") +
+                 '<p class="muted">Shows the link, the installed hooks and the most recent hook runs.</p>')])
+            setup += f'<p class="muted">Suggestions from finished sessions are {h(capture)}.</p>'
+            title = "Connect a folder"
+        else:
+            if new_token:
+                tok = (f'<div class="tokenbox" role="status"><p><strong>Your token.</strong> It is shown only this once.</p>'
+                       f'<div class="cmd"><pre><code class="token">{h(new_token)}</code></pre>'
+                       f'<button class="btn small copy" type="button" data-copy-prev>Copy</button></div>'
+                       f'<p class="muted">It can read this project\'s approved decisions'
+                       f'{" and send suggestions for review" if can_write else ""}. It cannot approve, edit or delete anything.</p></div>')
+            else:
+                default = f"{req.state['user']['name']}'s computer"
+                tok = (f'<form method="post" action="/p/{ps}/tokens" class="tokenform">{ui.csrf_field(csrf)}'
+                       f'{ui.field("label", "Name for this computer", default, maxlength=60)}'
+                       f'<button class="btn primary" type="submit">Create token</button></form>')
+            setup = ui.steps([
+                ("done" if new_token else "now", "Install the command-line tool", ui.command(self._install_command()) +
+                 '<p class="muted">Once per computer. Needs Python 3.10 or newer.</p>'),
+                ("done" if new_token else "now", "Create a token for this computer", tok),
+                ("now" if new_token else "later", "Run this in your code folder", ui.command(f"decision-ledger connect {base}/p/{p['slug']}") +
+                 '<p class="muted">Paste the token when asked. The command links the folder to this project and adds the session hooks '
+                 'for Claude Code and Codex.</p>'),
+                ("later", "Start a new agent session in that folder",
+                 '<p class="muted">It begins with the approved decisions shown below. Claude Code may ask you once to review the new hooks '
+                 'in <code>/hooks</code>; Codex asks you to trust them. This page shows the computer as connected after its first session.</p>')])
+            title = "Connect a computer"
+        body += f'<section class="card" aria-labelledby="how-h"><h2 id="how-h">{title}</h2>{setup}</section>'
+
+        # 3. Suggestions from sessions
+        if self.cfg.multi_user:
+            what = ('When a connected session ends or is compacted, the conversation is read <strong>on the developer\'s computer</strong>. '
+                    'Sentences that look like decisions are sent here as suggestions, with secrets and email addresses removed. '
+                    'The rest of the conversation is never sent, and nothing reaches an agent until someone approves it.')
+        else:
+            what = ('When a session in a connected folder ends or is compacted, its conversation is scanned on this computer and '
+                    'sentences that look like decisions are added as suggestions. Nothing is sent anywhere.')
+        toggle = ""
+        if can_manage:
+            toggle = ui.post_button(f"/p/{p['slug']}/capture", "Turn off" if capture_on else "Turn on suggestions", csrf,
+                                    cls="btn small" if capture_on else "btn small primary", extra={"on": "0" if capture_on else "1"})
+        state = ('<span class="pill pill-ok">On</span>' if capture_on else '<span class="pill">Off</span>')
+        off_note = ("" if capture_on else '<p class="muted">While this is off, decisions only get here when someone adds one by hand or '
+                                          'imports a conversation file.</p>')
+        body += (f'<section class="card" aria-labelledby="cap-h"><div class="cardhead"><h2 id="cap-h">Suggestions from finished sessions '
+                 f'{state}</h2>{toggle}</div><p>{what}</p>{off_note}</section>')
+
+        # 4. What agents get
+        body += f"""<section class="card" id="preview" aria-labelledby="prev-h"><div class="cardhead"><h2 id="prev-h">Exactly what agents receive now</h2>
+<button class="btn small" type="button" data-copy-target=".preview">Copy</button></div>
+<p class="muted">{len(payload['decisions'])} approved decision(s) · {len(text):,} of {core.CONTEXT_CHAR_LIMIT:,} characters.
+Added to the agent's context at session start, resume, <code>/clear</code> and after compaction.</p>
+<pre class="preview" tabindex="0" aria-label="Context preview">{h(text)}</pre></section>
+<details class="card more"><summary>Other ways to give agents the decisions</summary>
+<p>If hooks are unavailable (an older agent version, a Codex folder that is not trusted, or a policy that allows only administrator
+hooks), use one of these:</p>
+<p><a class="btn small" href="/p/{ps}/export.md" download>Download as Markdown</a>
+<a class="btn small" href="/p/{ps}/export.json" download>Download JSON</a></p>
+<ul><li>Write them into <code>AGENTS.md</code> (Codex) or <code>CLAUDE.md</code> (Claude Code) from a connected folder:
 <code>decision-ledger write-context AGENTS.md</code>. Run it again after approving changes.</li>
-<li>Mid-session, paste the Markdown or ask the agent to read the exported file.</li></ul></section>"""
-        return self.render(req, "Connect agents", body)
+<li>Mid-session, paste the Markdown or ask the agent to read the exported file.</li></ul></details>"""
+        return self.render(req, f"Connect · {p['name']}", body)
 
     @route("POST", "/p/(?P<slug>[a-z0-9\\-]+)/tokens")
     def project_token(self, req, slug):
         a = self.actor(req)
         p = self._project(req, slug)
-        raw = core.create_api_token(self.db, a, f"Agent hook for {p['slug']}", "read", p)
+        label = " ".join((req.form.get("label") or "").split())[:60] or f"{req.state['user']['name']}'s computer"
+        scope = "write" if core.can(self.db, a, p, "create") else "read"
+        raw = core.create_api_token(self.db, a, label, scope, p)
         return self.agents_page(req, slug, new_token=raw)
+
+    @route("POST", "/p/(?P<slug>[a-z0-9\\-]+)/capture")
+    def project_capture(self, req, slug):
+        a = self.actor(req)
+        p = self._project(req, slug)
+        on = req.form.get("on") == "1"
+        core.update_project_settings(self.db, a, p, auto_capture=int(on))
+        self.flash(req, "ok", "Suggestions from finished sessions are on." if on else "Suggestions from finished sessions are off.")
+        return redirect(f"/p/{slug}/agents")
 
     @route("GET", "/p/(?P<slug>[a-z0-9\\-]+)/export\\.(?P<fmt>md|json)")
     def project_export(self, req, slug, fmt):
@@ -844,7 +1121,7 @@ only administrator hooks), use one of these:</p>
         core.require(self.db, a, p, "manage")
         org = self.db.execute("SELECT ai_consent_at FROM orgs WHERE id=?", (a.org_id,)).fetchone()
         ai_help = ("Lets importers send redacted excerpts to the Claude API." if org["ai_consent_at"] else
-                   "Requires an organization owner to record consent first (Organization page).")
+                   "Requires an organization owner to record consent first (Team page).")
         if not self.cfg.ai_available:
             ai_help = "AI processing is turned off on this server (DL_AI_ENABLED)."
         err = f'<div class="flash flash-error" role="alert">{h(error)}</div>' if error else ""
@@ -866,13 +1143,19 @@ only administrator hooks), use one of these:</p>
             members = f"""<section class="card" aria-labelledby="mem-h"><h2 id="mem-h">Members</h2>
 <p class="muted">Viewers read. Contributors add, edit and import. Reviewers also approve, reject and archive. Maintainers also delete and manage settings.</p>
 <div class="tablewrap"><table><thead><tr><th scope="col">Person</th><th scope="col">Project role</th></tr></thead><tbody>{''.join(trs)}</tbody></table></div></section>"""
-        body = ui.page_header("Project settings", crumbs=[("/", "Projects"), (f"/p/{p['slug']}", p["name"])]) + err
-        body += f"""<form method="post" action="/p/{h(p['slug'])}/settings" class="card stack">{ui.csrf_field(csrf)}
+        body = self._head(req, p, "settings")[0] + err
+        cap_help = ("In folders connected to this project, when a session ends or is compacted, its conversation is read on the "
+                    "developer's computer. Only sentences that look like decisions are sent here as suggestions, with secrets removed, "
+                    "and nothing reaches an agent until someone approves it." if self.cfg.multi_user else
+                    "In folders linked to this project, when a session ends or is compacted, its conversation is scanned on this computer "
+                    "and sentences that look like decisions are added as suggestions. Nothing is sent anywhere, and nothing reaches an "
+                    "agent until someone approves it.")
+        body += f"""<form method="post" action="/p/{h(p['slug'])}/settings" class="card stack"><h2>Project settings</h2>{ui.csrf_field(csrf)}
 {ui.field("name", "Name", p['name'], required=True, maxlength=120)}
 {ui.field("description", "Description", p['description'], textarea=True, rows=3, maxlength=1000)}
 {ui.checkbox("require_distinct_reviewer", "Require a different person to approve than the one who last edited", bool(p['require_distinct_reviewer']))}
 {ui.field("retention_days", "Delete unreviewed suggestions and rejected decisions after (days)", str(p['retention_days'] or ''), type="number", attrs='min="1" inputmode="numeric"', help="Leave blank to keep them until someone acts.")}
-{ui.checkbox("auto_capture", "Suggest decisions from finished Claude Code and Codex sessions", bool(p['auto_capture']), help="In folders linked to this project, when a session ends or is compacted, its conversation is scanned on this computer and sentences that look like decisions are added as suggestions. Nothing is sent anywhere, and nothing reaches an agent until someone approves it. Works for folders linked to a ledger on the same computer.")}
+{ui.checkbox("auto_capture", "Suggest decisions from finished Claude Code and Codex sessions", bool(p['auto_capture']), help=cap_help)}
 {ui.checkbox("ai_enabled", "Allow AI-assisted import for this project", bool(p['ai_enabled']), help=h(ai_help), disabled=not (self.cfg.ai_available and org['ai_consent_at']))}
 <button class="btn primary" type="submit">Save settings</button></form>{members}
 <section class="card stack" aria-labelledby="danger-h"><h2 id="danger-h">Archive or delete</h2>
@@ -997,14 +1280,14 @@ only administrator hooks), use one of these:</p>
                                   WHERE t.org_id=? AND t.revoked_at IS NULL AND (t.user_id=? OR ?) ORDER BY t.id DESC""",
                                (a.org_id, a.user_id, int(a.is_org_admin))).fetchall()
         def revoke(t):
-            return ui.post_button(f"/tokens/{t['id']}/revoke", "Revoke", csrf, cls="btn small danger", aria=f"Revoke token {t['name']}")
+            return ui.post_button(f"/tokens/{t['id']}/revoke", "Disconnect", csrf, cls="btn small danger", aria=f"Disconnect {t['name']}")
         trs = "".join(f'<tr><td>{h(t["name"])}</td><td>{h(t["slug"] or "all projects")}</td><td>{h(t["scope"])}</td>'
                       f'<td>{ui.when(t["last_used_at"]) or "never"}</td><td>{revoke(t)}</td></tr>'
                       for t in toks)
-        body += (f'<section class="card" aria-labelledby="tok-h"><h2 id="tok-h">API tokens</h2>'
+        body += (f'<section class="card" aria-labelledby="tok-h"><h2 id="tok-h">Connected computers and API tokens</h2>'
                  + (f'<div class="tablewrap"><table><thead><tr><th scope="col">Name</th><th scope="col">Project</th><th scope="col">Scope</th>'
                     f'<th scope="col">Last used</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead><tbody>{trs}</tbody></table></div>'
-                    if toks else '<p class="muted">No active tokens. Create one from a project\'s “Connect agents” page.</p>') + "</section>")
+                    if toks else '<p class="muted">No active tokens. Each connected computer gets one, from a project\'s Connect section.</p>') + "</section>")
         if self.cfg.billing_enabled and a.is_org_admin:
             body += f'<section class="card"><h2>Billing</h2><p>Plan: <strong>{h(org["plan"])}</strong>. <a href="/org/billing">Manage billing</a></p></section>'
         if a.is_org_admin:
@@ -1047,8 +1330,8 @@ only administrator hooks), use one of these:</p>
     @route("POST", "/tokens/(?P<tid>[0-9]+)/revoke")
     def token_revoke(self, req, tid):
         core.revoke_api_token(self.db, self.actor(req), int(tid))
-        self.flash(req, "ok", "Token revoked.")
-        return redirect("/org")
+        self.flash(req, "ok", "Disconnected. That token no longer works.")
+        return redirect(self._back(req, "/org"))
 
     @route("GET", "/org/export\\.json")
     def org_export(self, req):
@@ -1268,6 +1551,22 @@ with it. Decisions you approved stay in shared projects without your name.</p><a
         if req.query.get("format") == "text":
             return Response(core.render_context(payload), 200, "text/plain; charset=utf-8")
         return json_response(payload)
+
+    @route("GET", "/api/v1/projects/(?P<slug>[a-z0-9\\-]+)/capture", api=True)
+    def api_capture_state(self, req, slug):
+        """Asked by a developer's computer before it scans a finished session: does this project want suggestions?"""
+        actor, token = self._api_actor(req)
+        p = self._api_project(actor, token, slug)
+        return json_response({"enabled": bool(p["auto_capture"]) and not p["archived_at"],
+                              "can_submit": token["scope"] == "write"})
+
+    @route("POST", "/api/v1/projects/(?P<slug>[a-z0-9\\-]+)/suggestions", api=True)
+    def api_suggestions(self, req, slug):
+        actor, token = self._api_actor(req)
+        if token["scope"] != "write":
+            raise HTTPError(403, "This token is read-only.")
+        p = self._api_project(actor, token, slug)
+        return json_response(importers.add_remote_suggestions(self.db, actor, p, req.form))
 
     @route("POST", "/api/v1/projects/(?P<slug>[a-z0-9\\-]+)/decisions", api=True)
     def api_submit(self, req, slug):

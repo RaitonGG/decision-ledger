@@ -3,10 +3,14 @@ from __future__ import annotations
 
 import datetime as dt
 import html
+import time
 
 STATUS_LABEL = {"suggested": "Suggested", "pending": "Pending review", "approved": "Approved", "rejected": "Rejected"}
 VERIF_LABEL = {"verified": "Source verified", "changed": "Source changed", "unavailable": "Source not available",
                "unverifiable": "Source unverified"}
+ORIGIN_LABEL = {"import_heuristic": "Found in a conversation", "import_ai": "Found by AI in a conversation",
+                "capture": "Found in a finished session", "legacy": "Migrated from v1", "sync": "Sent from a local ledger",
+                "manual": "Added by hand"}
 
 
 def h(v) -> str:
@@ -23,19 +27,49 @@ def day(ts) -> str:
     return dt.datetime.fromtimestamp(int(ts), dt.timezone.utc).strftime("%Y-%m-%d") if ts else ""
 
 
+def ago(ts) -> str:
+    """A short relative time, with the exact time as a tooltip."""
+    if not ts:
+        return ""
+    s = max(0, int(time.time()) - int(ts))
+    if s < 90:
+        txt = "just now"
+    elif s < 3600:
+        txt = f"{s // 60} min ago"
+    elif s < 86400:
+        txt = f"{s // 3600} h ago"
+    elif s < 86400 * 2:
+        txt = "yesterday"
+    elif s < 86400 * 14:
+        txt = f"{s // 86400} days ago"
+    else:
+        d = dt.datetime.fromtimestamp(int(ts), dt.timezone.utc)
+        txt = f"{d.day} {d.strftime('%b %Y')}"
+    return f'<time datetime="{dt.datetime.fromtimestamp(int(ts), dt.timezone.utc).isoformat()}" title="{when(ts)}">{txt}</time>'
+
+
+def plural(n: int, one: str, many: str | None = None) -> str:
+    return f"{n} {one if n == 1 else (many or one + 's')}"
+
+
+def clip(text: str, n: int = 240) -> str:
+    text = " ".join((text or "").split())
+    return text if len(text) <= n else text[:n].rsplit(" ", 1)[0] + "…"
+
+
 def badge(status: str) -> str:
     return f'<span class="badge badge-{h(status)}">{h(STATUS_LABEL.get(status, status))}</span>'
 
 
 def verif_badge(v: str) -> str:
-    return f'<span class="vbadge v-{h(v)}" title="{h(VERIF_LABEL.get(v, v))}">{h(VERIF_LABEL.get(v, v))}</span>'
+    return f'<span class="vbadge v-{h(v)}">{h(VERIF_LABEL.get(v, v))}</span>'
 
 
 def injected_note(d: dict) -> str:
     ok = d["status"] == "approved" and not d.get("archived_at") and d.get("approved_revision") == d.get("revision")
     if ok:
-        return '<span class="inject inject-yes">Sent to agents</span>'
-    return '<span class="inject inject-no">Not sent to agents</span>'
+        return '<span class="inject inject-yes">Given to agents</span>'
+    return '<span class="inject inject-no">Not given to agents</span>'
 
 
 def csrf_field(csrf: str) -> str:
@@ -82,6 +116,24 @@ def select(name: str, label: str, options: list[tuple[str, str]], value: str = "
     return f'<div class="field"><label for="{fid}">{h(label)}</label><select id="{fid}" name="{h(name)}"{hid}>{opts}</select>{helptext}</div>'
 
 
+def command(text: str, label: str = "Copy") -> str:
+    """A shell command the reader copies. The button is progressive enhancement; the text stays selectable."""
+    return (f'<div class="cmd"><pre><code>{h(text)}</code></pre>'
+            f'<button class="btn small copy" type="button" data-copy-prev>{h(label)}</button></div>')
+
+
+def steps(items: list[tuple[str, str, str]]) -> str:
+    """A numbered list of (state, title, body_html). state is done, now or later."""
+    out = []
+    for i, (state, title, body) in enumerate(items, 1):
+        mark = "✓" if state == "done" else str(i)
+        word = {"done": "Done", "now": "Next", "later": ""}[state]
+        sr = f'<span class="sr-only"> ({word})</span>' if word else ""
+        out.append(f'<li class="step step-{state}"><span class="stepmark" aria-hidden="true">{mark}</span>'
+                   f'<div class="stepbody"><h3>{h(title)}{sr}</h3>{body}</div></li>')
+    return f'<ol class="stepper">{"".join(out)}</ol>'
+
+
 def layout(title: str, body: str, *, ctx: dict) -> str:
     user = ctx.get("user")
     nav = ""
@@ -93,29 +145,35 @@ def layout(title: str, body: str, *, ctx: dict) -> str:
             opts = "".join(f'<option value="{o["id"]}"{" selected" if org and o["id"] == org["id"] else ""}>{h(o["name"])}</option>'
                            for o in orgs)
             switch = (f'<form method="post" action="/org/switch" class="orgswitch">{csrf_field(ctx["csrf"])}'
-                      f'<label for="org-switch" class="sr-only">Organization</label>'
+                      f'<label for="org-switch" class="sr-only">Team</label>'
                       f'<select id="org-switch" name="org_id" data-autosubmit>{opts}</select>'
                       f'<noscript><button class="btn small">Switch</button></noscript></form>')
         links = [("/", "Projects")]
         if ctx.get("multi_user"):
-            links.append(("/org", "Organization"))
+            links.append(("/org", "Team"))
             links.append(("/account", "Account"))
         if user["is_site_admin"]:
-            links.append(("/admin", "Admin"))
+            links.append(("/admin", "Server"))
         cur = ctx.get("path", "")
-        items = "".join(f'<li><a href="{u}"{" aria-current=page" if (cur == u or (u != "/" and cur.startswith(u))) else ""}>{t}</a></li>'
-                        for u, t in links)
+        on_project = cur.startswith(("/p/", "/d/", "/projects/"))
+        items = "".join(
+            f'<li><a href="{u}"{" aria-current=page" if (cur == u or (u == "/" and on_project) or (u != "/" and cur.startswith(u))) else ""}>{t}</a></li>'
+            for u, t in links)
         out = ""
         if ctx.get("multi_user"):
-            out = f'<li>{post_button("/logout", "Sign out", ctx["csrf"], cls="linkbtn")}</li>'
+            out = f'<li class="signout">{post_button("/logout", "Sign out", ctx["csrf"], cls="linkbtn")}</li>'
         nav = f'<nav aria-label="Main"><ul>{items}{out}</ul></nav>{switch}'
+    elif ctx.get("multi_user"):
+        nav = '<nav aria-label="Main" class="guest"><ul><li><a href="/about">How it works</a></li><li><a class="btn small" href="/login">Sign in</a></li></ul></nav>'
     flash = ""
     for kind, msg in ctx.get("flash") or []:
         role = "alert" if kind == "error" else "status"
         flash += f'<div class="flash flash-{h(kind)}" role="{role}">{h(msg)}</div>'
     src = ctx.get("source_url") or ""
     source = f' · <a href="{h(src)}">Source code</a> (AGPL-3.0)' if src else " · AGPL-3.0"
-    edition = {"local": "Local", "selfhost": "Self-hosted", "hosted": "Team"}.get(ctx.get("edition", ""), "")
+    edition = {"local": "On this computer", "selfhost": "", "hosted": ""}.get(ctx.get("edition", ""), "")
+    ed = f' <span class="edition">{h(edition)}</span>' if edition else ""
+    wide = " wide" if ctx.get("wide") else ""
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -123,29 +181,30 @@ def layout(title: str, body: str, *, ctx: dict) -> str:
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{h(title)} · Decision Ledger</title>
 <link rel="stylesheet" href="/static/app.css">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%23345'/%3E%3Cpath d='M4 8l3 3 5-6' stroke='white' stroke-width='2' fill='none'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='4' fill='%231d6b48'/%3E%3Cpath d='M4 8.3l2.7 2.7L12 5.4' stroke='white' stroke-width='1.9' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <script src="/static/app.js" defer></script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
-<header class="top">
-  <a class="brand" href="/"><span class="logo" aria-hidden="true">✓</span> Decision Ledger <span class="edition">{h(edition)}</span></a>
+<header class="top"><div class="top-in">
+  <a class="brand" href="/"><span class="logo" aria-hidden="true"></span>Decision Ledger{ed}</a>
   {nav}
-</header>
-<main id="main" tabindex="-1">
+</div></header>
+<main id="main" tabindex="-1" class="main{wide}">
 <div id="flash-region" aria-live="polite">{flash}</div>
 {body}
 </main>
 <footer class="foot">
-  <p>Decision Ledger keeps decisions a person approved and hands them to coding agents at session start.
-  Agents are not guaranteed to follow them. <a href="/about">How it works</a> · <a href="/self-hosting">Self-hosting</a>{source}</p>
+  <p>Agents receive only decisions a person approved. They can still ignore or misread them.</p>
+  <p><a href="/about">How it works</a> · <a href="/self-hosting">Self-hosting</a>{source}</p>
 </footer>
 </body>
 </html>"""
 
 
 def empty_state(title: str, text: str, action: str = "") -> str:
-    return f'<div class="empty"><h2>{h(title)}</h2><p>{text}</p>{action}</div>'
+    act = f'<div class="empty-actions">{action}</div>' if action else ""
+    return f'<div class="empty"><h2>{h(title)}</h2><p>{text}</p>{act}</div>'
 
 
 def page_header(title: str, subtitle: str = "", actions: str = "", crumbs: list[tuple[str, str]] | None = None) -> str:
@@ -156,3 +215,24 @@ def page_header(title: str, subtitle: str = "", actions: str = "", crumbs: list[
     sub = f'<p class="subtitle">{subtitle}</p>' if subtitle else ""
     act = f'<div class="actions">{actions}</div>' if actions else ""
     return f'<div class="pagehead">{bc}<div class="pagehead-row"><div><h1>{h(title)}</h1>{sub}</div>{act}</div></div>'
+
+
+def project_header(p, active: str, counts: dict, *, can_manage: bool, connected: bool, q: str = "") -> str:
+    """Title, the four sections of a project, and one search box that looks through everything."""
+    slug = h(p["slug"])
+    to_review = counts["suggested"] + counts["pending"]
+    dot = '<span class="dot dot-on" aria-hidden="true"></span>' if connected else '<span class="dot" aria-hidden="true"></span>'
+    tabs = [("review", f"/p/{slug}", "Review", f'<span class="tabcount{" hot" if to_review else ""}">{to_review}</span>'),
+            ("decisions", f"/p/{slug}?view=approved", "Decisions", f'<span class="tabcount">{counts["approved"]}</span>'),
+            ("connect", f"/p/{slug}/agents", "Connect", dot)]
+    if can_manage:
+        tabs.append(("settings", f"/p/{slug}/settings", "Settings", ""))
+    items = "".join(f'<li><a href="{u}"{" aria-current=page" if k == active else ""}>{t} {extra}</a></li>' for k, u, t, extra in tabs)
+    desc = f'<p class="subtitle">{h(p["description"])}</p>' if p["description"] else ""
+    return f"""<div class="pagehead project-head"><nav aria-label="Breadcrumb" class="crumbs"><ol><li><a href="/">Projects</a></li></ol></nav>
+<h1>{h(p['name'])}</h1>{desc}
+<div class="ptabs-row"><nav aria-label="Project sections" class="ptabs"><ul>{items}</ul></nav>
+<form method="get" action="/p/{slug}" class="search" role="search"><input type="hidden" name="view" value="all">
+<label for="q" class="sr-only">Search decisions</label>
+<input id="q" name="q" type="search" value="{h(q)}" placeholder="Search decisions">
+<button class="btn small" type="submit">Search</button></form></div></div>"""

@@ -430,7 +430,9 @@ def list_decisions(db, actor: Actor, project, *, status: str | None = None, q: s
                    limit: int = 500) -> list[dict]:
     require(db, actor, project, "read")
     sql = ["SELECT d.*, (SELECT count(*) FROM decision_sources s WHERE s.decision_id=d.id) n_sources,",
-           "(SELECT group_concat(verification) FROM decision_sources s WHERE s.decision_id=d.id) verifications",
+           "(SELECT group_concat(verification) FROM decision_sources s WHERE s.decision_id=d.id) verifications,",
+           "(SELECT excerpt FROM decision_sources s WHERE s.decision_id=d.id ORDER BY s.id LIMIT 1) first_excerpt,",
+           "(SELECT name FROM users u WHERE u.id=d.created_by) created_by_name",
            "FROM decisions d WHERE d.project_id=? AND d.org_id=?"]
     args: list = [project["id"], actor.org_id]
     sql.append("AND d.archived_at IS NOT NULL" if archived else "AND d.archived_at IS NULL")
@@ -609,6 +611,16 @@ def actor_from_token(db, raw: str) -> tuple[Actor, sqlite3.Row]:
     actor = actor_for(db, t["user_id"], t["org_id"])  # token holder must still be a member
     db.execute("UPDATE api_tokens SET last_used_at=? WHERE id=?", (now(), t["id"]))
     return actor, t
+
+
+def project_connections(db, actor: Actor, project) -> list[dict]:
+    """Computers connected to a project on a team server: one per live token, newest activity first."""
+    require(db, actor, project, "read")
+    rows = db.execute("""SELECT t.id, t.name, t.scope, t.created_at, t.last_used_at, t.user_id, u.name user_name
+                         FROM api_tokens t JOIN users u ON u.id=t.user_id
+                         WHERE t.org_id=? AND t.project_id=? AND t.revoked_at IS NULL
+                         ORDER BY coalesce(t.last_used_at, 0) DESC, t.id DESC""", (actor.org_id, project["id"])).fetchall()
+    return [dict(r) for r in rows]
 
 
 def revoke_api_token(db, actor: Actor, token_id: int) -> None:

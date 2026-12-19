@@ -4,7 +4,7 @@ Decision Ledger records the decisions behind a software project, keeps a link to
 
 - Every decision has a source reference. The interface states whether that source could be checked.
 - **Only approved decisions are given to agents.** Editing an approved decision, or adding a source to it, sends it back to review. It is not given to agents again until someone approves the new revision.
-- Decisions can be found automatically in conversations you import, and, if you switch it on for a project, in your finished Claude Code and Codex sessions. Those come in as **suggestions**, kept separate from approved decisions.
+- Decisions can be found automatically in conversations you import, and, if it is switched on for a project, in finished Claude Code and Codex sessions, on your own computer or on a team server. Those come in as **suggestions**, kept separate from approved decisions.
 - Approved decisions are not a guarantee. An agent can still ignore or misread them.
 
 There are three editions, all built from this one codebase:
@@ -186,28 +186,34 @@ decision-ledger --project checkout-service write-context AGENTS.md   # or CLAUDE
 decision-ledger --project checkout-service export --format markdown
 ```
 
-The **Connect agents** page in the web interface shows the setup steps, an exact preview of the context and its size, and export downloads.
+Each project's **Connect** section in the web interface shows which folders or computers are connected, the setup steps, an exact preview of the context and its size, and export downloads.
 
 ### Team server
 
-To give agents the shared approved decisions from a self-hosted or hosted server:
+On a self-hosted or hosted server, each developer connects their code folder once:
 
-1. Create a **read-only token** on the project's Connect agents page.
-2. Run:
+1. Open the project's **Connect** section and press **Create token**. The token is shown once.
+2. Install the command-line tool (`pip install "git+https://github.com/RaitonGG/decision-ledger"`), then run this in the code folder and paste the token when asked:
 
 ```bash
-decision-ledger login --server https://ledger.example.com      # stores the token with chmod 600
-decision-ledger link checkout-service --server https://ledger.example.com
-decision-ledger install claude --scope project
+decision-ledger connect https://ledger.example.com/p/checkout-service
 ```
 
-The hook fetches `GET /api/v1/projects/<slug>/context` and caches the last good answer. `decision-ledger sync push` sends local decisions to the server; they arrive there as **pending**, not approved.
+That one command checks the token, saves it with mode 600, links the folder (`.decision-ledger.json`) and adds the hooks for every agent found on the computer. Nothing is changed if the token or address is wrong.
+
+From then on:
+
+- **Session start:** the hook fetches `GET /api/v1/projects/<slug>/context` and caches the last good answer for when the server can't be reached.
+- **Session end or compaction**, if the project has suggestions from sessions switched on: a background worker asks the server whether the project wants suggestions, reads the transcript **on the developer's computer**, and sends only the candidate sentences, each with a short excerpt, after removing secrets and email addresses. The server redacts them again and stores them as **suggestions**. A session with no candidates sends nothing. Add `--no-capture` to `connect` to keep one folder out of this.
+- The Connect section lists each connected computer, what its token may do and when it was last used. **Disconnect** revokes the token.
+
+A token made by a contributor, reviewer or maintainer can read approved decisions and submit suggestions; a viewer's token can only read. No token can approve, edit or delete. `decision-ledger sync push` sends local decisions to the server; they arrive there as **pending**, not approved. The older step-by-step commands (`login`, `link --server`, `install`) still work.
 
 ## Importing conversations and finding decisions
 
 There are two ways conversations are scanned, and both are under your control:
 
-- **Suggestions from finished sessions** (per project, off unless you turn it on, or run `decision-ledger setup`). When a Claude Code or Codex session in a linked folder ends or is compacted, its transcript is scanned on your computer. The session-end hooks get about a second, so the hook only starts a background worker and returns. The same transcript is never scanned twice, a decision text that already exists in the project (including rejected ones) is not suggested again, and nothing is sent anywhere. This works for folders linked to a ledger on the same computer, not yet for team-server links. Switch it off in **Project settings**.
+- **Suggestions from finished sessions** (per project; offered as a ticked box when you create a project in the web interface, and turned on by `decision-ledger setup`). When a Claude Code or Codex session in a linked folder ends or is compacted, its transcript is scanned on your computer. The session-end hooks get about a second, so the hook only starts a background worker and returns. The same transcript is never scanned twice, a decision text that already exists in the project (including rejected ones) is not suggested again, and with a ledger on the same computer nothing is sent anywhere. For folders connected to a team server, only the redacted candidate sentences are sent; see [Team server](#team-server). Switch it on or off in the project's **Connect** section or its settings.
 - **Importing a file you choose**, as below. Nothing else is read.
 
 **What counts as a suggestion.** Sentences in *your* messages with decision phrasing ("we decided", "from now on", "never", "don't", "must", "let's use"…). Left out on purpose:
@@ -223,7 +229,7 @@ decision-ledger transcripts                         # list local Claude Code / C
 decision-ledger --project checkout-service import ~/.claude/projects/<dir>/<session>.jsonl
 ```
 
-In the web interface, use **Import conversation** to upload a file.
+In the web interface, use **Import a conversation** (in a project's Review or Decisions section) to upload a file.
 
 **Formats:**
 
@@ -250,7 +256,7 @@ Suggestions are never given to agents until a person approves them.
 **AI suggestions (optional).** To send a conversation to Anthropic's API, all three of these must be on:
 
 1. the operator sets `DL_AI_ENABLED=1` and provides `ANTHROPIC_API_KEY`;
-2. an organization owner records consent on the Organization page;
+2. an organization owner records consent on the Team page;
 3. the project enables AI in its settings.
 
 Messages are redacted before they are sent. The model used is `claude-opus-5-5`, and it can be changed with `DL_AI_MODEL`. Set `DL_DISABLE_AI=1` to turn AI off everywhere, whatever the other settings say.
@@ -544,13 +550,14 @@ DL_REAL_CODEX=1 python -m pytest -q tests/test_real_integrations.py   # also run
 | `test_web.py` | A real HTTP server: security headers, setup token, CSRF and Origin, throttling, the review flow, upload import, tenant isolation over HTTP, API token scopes, local-edition protections, the webhook endpoint, the affiliate link, escaping |
 | `test_browser.py` | Chromium via Playwright: the desktop end-to-end workflow, the mobile layout (375×812, no horizontal scrolling, touch targets), a keyboard-only review (skip link, focus visible, Approve reachable), accessibility checks on every page the tests open (labels, landmarks, one h1, unique ids, `lang`), no console errors |
 | `test_real_integrations.py` | The real Claude Code CLI, in a throwaway config folder, injects only the approved decision, and its `SessionEnd` hook turns the session's own words into a suggestion. The real Codex CLI (opt-in) answers with the approved decision and its `SessionEnd` hook adds a suggestion. |
-| `test_capture.py` | `setup`, the per-project switch, background capture, de-duplication, team-server links skipped, schema upgrade v2 to v3 |
+| `test_capture.py` | `setup`, the per-project switch, background capture, de-duplication, the `connect` command, team-server capture (only redacted candidates are sent), schema upgrade v2 to v3 |
 
 ## What is verified and what is not
 
 Results on 2026-12-19, macOS (Apple silicon), Python 3.13:
 
-- **Automated tests:** `python -m pytest -q` gives **117 passed, 2 skipped**. The skipped tests are the opt-in Codex checks.
+- **Automated tests:** `python -m pytest -q` gives **127 passed, 2 skipped**. The skipped tests are the opt-in Codex checks.
+- **Team-server connection and capture:** `decision-ledger connect` was run against a local hosted-edition server, followed by the `SessionStart` and `SessionEnd` hook commands with a fixture transcript. The approved decisions were returned, two suggestions arrived on the server with the Stripe key and email address redacted, and the Connect section showed the computer as connected. This used hook input fed by hand; **it has not yet been run from a real Claude Code or Codex session against a team server.**
 - **Suggestions from sessions, real CLIs:** with Claude Code 2.1.353, a `claude -p` session's `SessionEnd` hook started the worker and the sentence "We decided to use PostgreSQL 16…" appeared as a suggestion. With Codex 0.179.0-alpha.5, `codex exec`'s `SessionEnd` hook did the same from the real Codex session file (the model call itself was refused by an account usage limit, which does not affect the hook). The `PreCompact` path uses the same code and documented input but was not run end to end.
 - **Claude Code 2.1.353, real CLI:**
   - The `SessionStart` hook ran for `startup` and `resume`.

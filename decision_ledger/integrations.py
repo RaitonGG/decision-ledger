@@ -56,10 +56,13 @@ def find_link(start: str) -> tuple[Path, dict] | None:
     return None
 
 
-def write_link(root: str, project_slug: str, *, server: str | None = None, db: str | None = None) -> Path:
+def write_link(root: str, project_slug: str, *, server: str | None = None, db: str | None = None,
+               capture: bool | None = None) -> Path:
     data = {"project": project_slug}
     if server:
         data["server"] = server.rstrip("/")
+    if capture is not None:
+        data["capture"] = bool(capture)
     if db:
         data["db"] = db
     f = Path(root) / LINK_FILE
@@ -129,24 +132,27 @@ def load_context_text(cwd: str, *, cfg=None, limit: int = core.CONTEXT_CHAR_LIMI
         {"status": "ok", "count": len(payload["decisions"]), "source": "local"}
 
 
-def _token_for(server: str) -> str | None:
+def _token_for(server: str, slug: str | None = None) -> str | None:
+    """A token saved for this project on this server, else one saved for the whole server."""
     if os.environ.get("DECISION_LEDGER_TOKEN"):
         return os.environ["DECISION_LEDGER_TOKEN"]
     cred = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "decision-ledger" / "credentials.json"
     if cred.is_file():
         try:
-            return json.loads(cred.read_text()).get(server.rstrip("/"))
+            data = json.loads(cred.read_text())
         except ValueError:
             return None
+        server = server.rstrip("/")
+        return (data.get(f"{server}#{slug}") if slug else None) or data.get(server)
     return None
 
 
-def save_token(server: str, token: str) -> Path:
+def save_token(server: str, token: str, slug: str | None = None) -> Path:
     d = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "decision-ledger"
     d.mkdir(parents=True, exist_ok=True, mode=0o700)
     f = d / "credentials.json"
     data = json.loads(f.read_text()) if f.is_file() else {}
-    data[server.rstrip("/")] = token
+    data[server.rstrip("/") + (f"#{slug}" if slug else "")] = token
     f.write_text(json.dumps(data, indent=2))
     os.chmod(f, 0o600)
     return f
@@ -159,13 +165,22 @@ def fetch_remote_payload(server: str, slug: str, token: str, timeout: float = 4.
         return json.loads(r.read())
 
 
+def api_call(server: str, path: str, token: str, body: dict | None = None, timeout: float = 15.0) -> dict:
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(f"{server.rstrip('/')}{path}", data=data, method="POST" if data else "GET",
+                                 headers={"Authorization": f"Bearer {token}", "Accept": "application/json",
+                                          "Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:  # noqa: S310 - URL comes from the user's link file
+        return json.loads(r.read() or b"{}")
+
+
 def _remote_context(server: str, slug: str, limit: int) -> tuple[str, dict]:
-    token = _token_for(server)
+    token = _token_for(server, slug)
     key = hashlib.sha256(f"{server}|{slug}".encode()).hexdigest()[:24]
     cache = cache_dir() / f"remote-{key}.json"
     if not token:
         return (f"Decision Ledger: no API token for {server}; approved decisions were not loaded. "
-                "The user can run `decision-ledger login --server ...`."), {"status": "no-token"}
+                "The user can run `decision-ledger connect` with the project address shown on its Connect page."), {"status": "no-token"}
     try:
         payload = fetch_remote_payload(server, slug, token)
         cache.write_text(json.dumps(payload))
@@ -234,9 +249,19 @@ def _capture_status(event: dict, cwd: str, cfg) -> dict:
         if not found:
             return {"status": "not-linked"}
         root, link = found
-        if link.get("server"):
-            return {"status": "capture-not-supported-for-team-server"}
         transcript = event.get("transcript_path") or ""
+        if link.get("server"):
+            # Team server: the worker asks the server whether the project wants suggestions, scans the transcript
+            # on this computer, and sends only the redacted candidate sentences.
+            if link.get("capture") is False:
+                return {"status": "capture-off"}
+            if not transcript or not os.path.isfile(transcript):
+                return {"status": "no-transcript"}
+            if not link.get("project") or not _token_for(link["server"], link.get("project")):
+                return {"status": "no-token"}
+            return {"status": "starting", "argv": [sys.executable, "-m", "decision_ledger", "capture-worker",
+                                                   "--slug", link["project"], "--server", link["server"],
+                                                   "--transcript", os.path.abspath(transcript)]}
         if not transcript or not os.path.isfile(transcript):
             return {"status": "no-transcript"}
         db_path = _link_db_path(root, link, cfg)
@@ -291,6 +316,42 @@ def capture_transcript(db_path: str, project_slug: str, transcript: str, *, org:
         return {"status": "ok", "created": len(r["created"]), "messages": r["messages"]}
     finally:
         db.close()
+
+
+def capture_remote(server: str, project_slug: str, transcript: str, *, call=None) -> dict:
+    """Capture for a folder linked to a team server. The transcript is read here and stays here."""
+    from . import importers
+    call = call or api_call
+    path = Path(transcript)
+    if not path.is_file():
+        return {"status": "no-transcript"}
+    if path.stat().st_size > MAX_CAPTURE_BYTES:
+        return {"status": "too-large"}
+    token = _token_for(server, project_slug)
+    if not token:
+        return {"status": "no-token"}
+    try:
+        state = call(server, f"/api/v1/projects/{project_slug}/capture", token)
+        if not state.get("enabled"):
+            return {"status": "capture-off"}
+        if not state.get("can_submit"):
+            return {"status": "token-read-only"}
+        data = path.read_bytes()
+        sha = hashlib.sha256(data).hexdigest()
+        seen_file = cache_dir() / f"captured-{hashlib.sha256(f'{server}|{project_slug}'.encode()).hexdigest()[:24]}.json"
+        seen = json.loads(seen_file.read_text()) if seen_file.is_file() else []
+        if sha in seen:
+            return {"status": "unchanged"}
+        scan = importers.scan_for_server(data, filename=path.name)
+        created = 0
+        if scan["candidates"]:  # nothing is sent for a session with no candidate decisions
+            created = call(server, f"/api/v1/projects/{project_slug}/suggestions", token, scan).get("created", 0)
+        seen_file.write_text(json.dumps((seen + [sha])[-500:]))
+        return {"status": "ok", "created": created, "messages": scan["messages"], "via": "server"}
+    except urllib.error.HTTPError as e:
+        return {"status": "server-refused", "code": e.code}
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        return {"status": "unreachable", "error": e.__class__.__name__}
 
 
 def _log_hook(agent, source, cwd, status):

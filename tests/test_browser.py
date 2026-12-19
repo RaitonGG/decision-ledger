@@ -16,7 +16,7 @@ A11Y_JS = """() => {
     if (!labelled) problems.push('unlabelled ' + el.outerHTML.slice(0, 80));
   }
   for (const el of document.querySelectorAll('button, a[href]')) {
-    const name = (el.innerText || el.getAttribute('aria-label') || '').trim();
+    const name = (el.innerText || el.textContent || el.getAttribute('aria-label') || '').trim();  // textContent: inside a closed <details>
     if (!name) problems.push('unnamed control ' + el.outerHTML.slice(0, 80));
   }
   if (!document.querySelector('main')) problems.push('no main landmark');
@@ -76,15 +76,17 @@ def admin_session(server, browser, **ctx):
 def test_desktop_end_to_end_workflow(server, browser, tmp_path):
     url, page, errors = admin_session(server, browser, viewport={"width": 1280, "height": 900})
     check_page(page)
-    page.get_by_role("link", name="New project").first.click()
+    assert page.get_by_role("heading", name="Start with one codebase").is_visible()  # a new team is told what to do first
+    page.goto(url + "/projects/new")
     page.get_by_label("Project name").fill("Checkout service")
     page.get_by_label("Description").fill("Payments API")
     page.get_by_role("button", name="Create project").click()
     page.wait_for_url(re.compile(r".*/p/checkout-service$"))
+    assert page.get_by_role("heading", name="Get this project going").is_visible()
     check_page(page)
 
     # Manual decision
-    page.get_by_role("link", name="New decision").click()
+    page.get_by_role("link", name="Add a decision").click()
     check_page(page)
     page.get_by_role("textbox", name="Decision", exact=True).fill("Deploy only from the main branch")
     page.get_by_label("Source reference").fill("Team meeting 2026-12-10")
@@ -99,7 +101,7 @@ def test_desktop_end_to_end_workflow(server, browser, tmp_path):
     page.get_by_label("Transcript file").set_input_files(str(FIXTURES / "claude_code_session.jsonl"))
     page.get_by_role("button", name="Scan for decisions").click()
     page.get_by_text(re.compile(r"suggestion\(s\) added for review")).wait_for()
-    assert page.get_by_text("Never add an ORM to this project.").is_visible()
+    assert page.get_by_text("Never add an ORM to this project.").first.is_visible()
     check_page(page)
 
     # Approve one suggestion from the list, reject another
@@ -111,7 +113,7 @@ def test_desktop_end_to_end_workflow(server, browser, tmp_path):
     # Search
     page.get_by_label("Search decisions").fill("ORM")
     page.get_by_role("button", name="Search").click()
-    assert page.get_by_text("Never add an ORM to this project.").is_visible()
+    assert page.get_by_text("Never add an ORM to this project.").first.is_visible()
 
     # Approved items appear in the agent preview, others do not
     page.goto(url + "/p/checkout-service/agents")
@@ -147,8 +149,11 @@ def test_desktop_end_to_end_workflow(server, browser, tmp_path):
     page.get_by_role("button", name="Create invitation link").click()
     assert "/invite/" in page.locator("code.token").inner_text()
     page.goto(url + "/p/checkout-service/agents")
-    page.get_by_role("button", name="Create read-only token").click()
+    check_page(page)
+    page.screenshot(path=str(Path_out("connect.png")), full_page=True)
+    page.get_by_role("button", name="Create token").click()
     assert page.locator("code.token").inner_text().startswith("dlt_")
+    check_page(page)
     page.goto(url + "/p/checkout-service/settings")
     check_page(page)
     assert errors == [], errors
@@ -157,10 +162,9 @@ def test_desktop_end_to_end_workflow(server, browser, tmp_path):
 def test_mobile_layout(server, browser):
     url, page, errors = admin_session(server, browser, viewport={"width": 375, "height": 812}, is_mobile=True, has_touch=True,
                                       device_scale_factor=2)
-    page.get_by_role("link", name="New project").first.click()
-    page.get_by_label("Project name").fill("Mobile project with a fairly long name to wrap")
+    page.get_by_label("Project name").fill("Mobile project with a fairly long name to wrap")  # the first-project form on the home page
     page.get_by_role("button", name="Create project").click()
-    page.get_by_role("link", name="New decision").click()
+    page.get_by_role("link", name="Add a decision").click()
     page.get_by_role("textbox", name="Decision", exact=True).fill("A very long decision " + "word " * 60)
     page.get_by_label("Source reference").fill("https://example.com/" + "x" * 150)
     page.get_by_role("button", name="Add for review").click()
@@ -224,6 +228,21 @@ def test_keyboard_only_review(server, browser):
     page.keyboard.press("Enter")
     page.get_by_text(re.compile("approved — agents will receive it")).wait_for()
     assert page.locator('[role="status"]').count() >= 1
+    assert errors == []
+
+
+def test_front_page_for_signed_out_visitors(server, browser):
+    url, page, errors = admin_session(server, browser, viewport={"width": 1280, "height": 860})
+    page.get_by_role("button", name="Sign out").click()
+    page.goto(url + "/")
+    assert page.get_by_role("heading", name="How a team uses it").is_visible()
+    check_page(page)
+    page.screenshot(path=str(Path_out("front-page.png")))
+    page.set_viewport_size({"width": 375, "height": 812})
+    assert page.evaluate(OVERFLOW_JS) <= 1
+    page.get_by_role("link", name="Sign in").first.click()
+    page.wait_for_url(re.compile(r".*/login$"))
+    check_page(page)
     assert errors == []
 
 

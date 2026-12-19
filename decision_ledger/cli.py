@@ -224,7 +224,10 @@ def cmd_capture(args):
 
 
 def cmd_capture_worker(args):
-    r = integrations.capture_transcript(args.db, args.slug, args.transcript, org=args.org_slug, cfg=config.load())
+    if args.server:
+        r = integrations.capture_remote(args.server, args.slug, args.transcript)
+    else:
+        r = integrations.capture_transcript(args.db, args.slug, args.transcript, org=args.org_slug, cfg=config.load())
     integrations._log_hook("worker", "capture", os.path.dirname(args.transcript), r)
 
 
@@ -255,14 +258,7 @@ def cmd_setup(args):
     integrations.write_link(root, p["slug"], db=link_db)
     core.update_project_settings(db, a, p, auto_capture=0 if args.no_capture else 1)
 
-    if args.agent == "all":
-        agents = ["claude", "codex"]
-    elif args.agent:
-        agents = [args.agent]
-    else:
-        agents = [x for x in ("claude", "codex") if _agent_present(x)]
-    if not agents:
-        agents = ["claude"]
+    agents = _pick_agents(args.agent)
     done = []
     for ag in agents:
         scope = "local" if ag == "claude" else "user"
@@ -287,6 +283,69 @@ def cmd_setup(args):
         print("  - Codex asks you to trust new hooks in /hooks before they run.")
     print()
     print("Review suggestions and approve decisions in the app:  decision-ledger serve --open")
+
+
+def _pick_agents(choice: str | None) -> list[str]:
+    if choice == "all":
+        return ["claude", "codex"]
+    if choice:
+        return [choice]
+    return [x for x in ("claude", "codex") if _agent_present(x)] or ["claude"]
+
+
+def cmd_connect(args):
+    """Team server: one command that saves the token, links this folder and adds the agent hooks."""
+    import urllib.error
+    import urllib.parse
+    u = urllib.parse.urlsplit(args.url if "://" in args.url else "https://" + args.url)
+    if u.scheme not in ("http", "https") or not u.netloc:
+        sys.exit("Give the project address from its Connect page, for example https://ledger.example.com/p/checkout-service")
+    server = f"{u.scheme}://{u.netloc}"
+    parts = [x for x in u.path.split("/") if x]
+    slug = args.project or (parts[1] if len(parts) >= 2 and parts[0] == "p" else None)
+    if not slug:
+        sys.exit("That address has no project in it. Copy the command from the project's Connect page, or add --project NAME.")
+    slug = core.slugify(slug)
+    token = (args.token or os.environ.get("DECISION_LEDGER_TOKEN") or getpass.getpass("Paste the connection token: ")).strip()
+    if not token:
+        sys.exit("No token given. Create one on the project's Connect page.")
+    try:
+        payload = integrations.fetch_remote_payload(server, slug, token, timeout=10)
+        state = integrations.api_call(server, f"/api/v1/projects/{slug}/capture", token)
+    except urllib.error.HTTPError as e:
+        sys.exit({401: "The server did not accept that token. Create a new one on the project's Connect page.",
+                  404: f"Project \"{slug}\" was not found on {server}, or this token belongs to another project."}
+                 .get(e.code, f"The server answered with an error ({e.code}). Nothing was changed."))
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        sys.exit(f"Could not reach {server} ({e.__class__.__name__}). Check the address and your connection. Nothing was changed.")
+    root = os.path.abspath(args.root or os.getcwd())
+    integrations.save_token(server, token, slug)
+    integrations.write_link(root, slug, server=server, capture=False if args.no_capture else None)
+    done = [(ag, integrations.install(ag, root, "local" if ag == "claude" else "user")) for ag in _pick_agents(args.agent)]
+    name = payload.get("project", {}).get("name", slug)
+    print(f"Connected {root} to \"{name}\" on {server}.")
+    for ag, path in done:
+        print(f"  {'Claude Code' if ag == 'claude' else 'Codex'}: hooks added to {path}")
+    print()
+    print("What happens now:")
+    print(f"  - Each new session in this folder starts with the project's APPROVED decisions ({len(payload.get('decisions', []))} right now).")
+    if args.no_capture:
+        print("  - Suggestions from your sessions are off for this folder (--no-capture).")
+    elif not state.get("enabled"):
+        print("  - Suggestions from finished sessions are switched off for this project. A maintainer can turn them on")
+        print("    on the project's Connect page; no change is needed on this computer.")
+    elif not state.get("can_submit"):
+        print("  - This token can only read. To send suggestions from your sessions, create a new token on the Connect page.")
+    else:
+        print("  - When a session ends (or is compacted), it is read on this computer. Sentences that look like decisions")
+        print("    are sent to the server as SUGGESTIONS, with secrets removed. The rest of the conversation is not sent.")
+        print("    Suggestions reach agents only after someone on the team approves them.")
+    if any(ag == "claude" for ag, _ in done):
+        print("  - Claude Code may ask you once to review the new hooks (/hooks).")
+    if any(ag == "codex" for ag, _ in done):
+        print("  - Codex asks you to trust new hooks in /hooks before they run.")
+    print()
+    print(f"Review suggestions here: {server}/p/{slug}")
 
 
 def cmd_migrate_legacy(args):
@@ -355,9 +414,9 @@ def cmd_sync(args):
     if not link or not link[1].get("server"):
         sys.exit("This directory is not linked to a server project (decision-ledger link PROJECT --server URL).")
     server, slug = link[1]["server"], link[1]["project"]
-    token = integrations._token_for(server)
+    token = integrations._token_for(server, slug)
     if not token:
-        sys.exit("No token; run decision-ledger login --server URL")
+        sys.exit("No token; run decision-ledger connect with the address on the project's Connect page")
     if args.direction == "pull":
         payload = integrations.fetch_remote_payload(server, slug, token)
         print(f"Fetched {len(payload['decisions'])} approved decisions; cached for offline sessions.")
@@ -381,10 +440,14 @@ def cmd_sync(args):
 def cmd_doctor(args):
     cfg = config.load()
     print(f"Decision Ledger {__version__}; Python {sys.version.split()[0]}")
-    print(f"Edition: {cfg.edition}; database: {args.db} ({'exists' if os.path.exists(args.db) else 'missing'})")
+    link = integrations.find_link(os.getcwd())
+    if link and link[1].get("server"):
+        has = integrations._token_for(link[1]["server"], link[1].get("project"))
+        print(f"Team server: {link[1]['server']}; token saved on this computer: {'yes' if has else 'NO (run decision-ledger connect again)'}")
+    else:
+        print(f"Edition: {cfg.edition}; database: {args.db} ({'exists' if os.path.exists(args.db) else 'missing'})")
     for p in cfg.validate():
         print("Config problem:", p)
-    link = integrations.find_link(os.getcwd())
     print("Link:", f"{link[0]}/{integrations.LINK_FILE} -> {link[1]}" if link else "this directory is not linked")
     root = str(link[0]) if link else os.getcwd()
     for agent, paths in (("claude", [integrations.claude_settings_path(root, s) for s in ("local", "project", "user")]),
@@ -447,12 +510,19 @@ def build_parser(default_db: str) -> argparse.ArgumentParser:
     s = sub.add_parser("capture", help="SessionEnd/PreCompact hook entry point (reads JSON on stdin)")
     s.add_argument("agent", choices=["claude", "codex"]); s.set_defaults(fn=cmd_capture)
     s = sub.add_parser("capture-worker", help=argparse.SUPPRESS); s.add_argument("--slug", required=True)
-    s.add_argument("--org-slug", default=""); s.add_argument("--transcript", required=True); s.set_defaults(fn=cmd_capture_worker)
+    s.add_argument("--org-slug", default=""); s.add_argument("--server", default="")
+    s.add_argument("--transcript", required=True); s.set_defaults(fn=cmd_capture_worker)
     s = sub.add_parser("setup", help="set up this folder in one step: project, link, agent hooks, suggestions")
     s.add_argument("--name", help="project name (default: this folder's name)")
     s.add_argument("--agent", choices=["claude", "codex", "all"], help="default: every agent found on this computer")
     s.add_argument("--no-capture", action="store_true", help="do not suggest decisions from finished sessions")
     s.add_argument("--root"); s.set_defaults(fn=cmd_setup)
+    s = sub.add_parser("connect", help="team server: connect this folder in one step (token, link, agent hooks)")
+    s.add_argument("url", help="the project address shown on its Connect page, e.g. https://ledger.example.com/p/my-project")
+    s.add_argument("--token", help="connection token (default: asked for, or DECISION_LEDGER_TOKEN)")
+    s.add_argument("--agent", choices=["claude", "codex", "all"], help="default: every agent found on this computer")
+    s.add_argument("--no-capture", action="store_true", help="never send suggestions from this folder's sessions")
+    s.add_argument("--root"); s.set_defaults(fn=cmd_connect)
     s = sub.add_parser("migrate-legacy", help="copy a v1 .decision-ledger.sqlite3 into this ledger"); s.add_argument("file")
     s.set_defaults(fn=cmd_migrate_legacy)
     s = sub.add_parser("backup"); s.add_argument("--out"); s.set_defaults(fn=cmd_backup)

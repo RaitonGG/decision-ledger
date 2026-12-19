@@ -383,3 +383,84 @@ def find_local_transcripts(cwd: str, agent: str, limit: int = 20) -> list[dict]:
                     results.append({"path": str(p), "modified": int(p.stat().st_mtime), "bytes": p.stat().st_size})
     results.sort(key=lambda r: -r["modified"])
     return results[:limit]
+
+
+# ---------------------------------------------------------------- team servers: scan here, send only the candidates
+
+def scan_for_server(data: bytes, *, kind: str = "auto", filename: str = "transcript") -> dict:
+    """Find candidate decisions on this computer. The result is all a team server is sent: redacted sentences with a
+    short redacted excerpt and a reference. The transcript itself never leaves the machine."""
+    messages, info = parse(kind, data)
+    items = []
+    for c in heuristic_candidates(messages):
+        m = messages[c["message_index"]]
+        items.append({"text": redact(c["text"])[0], "excerpt": redact(_excerpt(m.text, c["text"]))[0], "line": m.line,
+                      "role": m.role, "message_id": m.meta.get("uuid"),
+                      "session_id": m.meta.get("session_id") or info.get("session_id"),
+                      "at": (m.meta.get("timestamp") or "")[:16].replace("T", " "),
+                      "content_sha256": hashlib.sha256(m.text.encode()).hexdigest()})
+    return {"kind": info["kind"], "filename": filename[:120], "file_sha256": hashlib.sha256(data).hexdigest(),
+            "messages": len(messages), "candidates": items}
+
+
+def _s(v, n: int) -> str:
+    return (v if isinstance(v, str) else "")[:n]
+
+
+def add_remote_suggestions(db, actor: core.Actor, project, payload: dict) -> dict:
+    """Server side of capture: store candidates a developer's computer found in a finished session.
+
+    Only runs for projects with suggestions from sessions switched on. Text is redacted again here, so a
+    modified client cannot store secrets the server would have removed."""
+    core.require(db, actor, project, "import")
+    if not project["auto_capture"] or project["archived_at"]:
+        return {"status": "capture-off", "created": 0}
+    kind = payload.get("kind") if payload.get("kind") in KINDS else "text"
+    file_sha = _s(payload.get("file_sha256"), 64)
+    if not re.fullmatch(r"[0-9a-f]{64}", file_sha):
+        raise core.Invalid("file_sha256 is required.")
+    if db.execute("SELECT 1 FROM imports WHERE project_id=? AND file_sha256=?", (project["id"], file_sha)).fetchone():
+        return {"status": "unchanged", "created": 0}
+    cands = payload.get("candidates")
+    if not isinstance(cands, list):
+        raise core.Invalid("candidates must be a list.")
+    filename = Path(_s(payload.get("filename"), 120) or "session").name
+    who = db.execute("SELECT name FROM users WHERE id=?", (actor.user_id,)).fetchone()
+    label_kind = {"claude_code": "Claude Code session", "codex": "Codex session", "text": "Conversation"}[kind]
+    prior = [r["text"] for r in db.execute("SELECT text FROM decisions WHERE project_id=?", (project["id"],))]
+    existing = {_norm(t) for t in prior}
+    prior_words = [_content_words(t) for t in prior]
+    created, skipped = [], 0
+    with core.tx(db):
+        for c in cands[:MAX_CANDIDATES]:
+            if not isinstance(c, dict):
+                continue
+            text = redact(_s(c.get("text"), 400))[0].strip()
+            words = _content_words(text)
+            if len(text) < 8 or _norm(text) in existing or any(_near_duplicate(words, w) for w in prior_words):
+                skipped += 1
+                continue
+            existing.add(_norm(text))
+            prior_words.append(words)
+            line = c.get("line") if isinstance(c.get("line"), int) else None
+            sid = _s(c.get("session_id"), 64)
+            when = _s(c.get("at"), 16)
+            label = (f"{label_kind} on {who['name'] if who else 'a member'}'s computer" + (f" (session {sid[:8]})" if sid else "")
+                     + (f", line {line}" if line else "") + (f", {when}" if when else ""))
+            did = core.create_decision(db, actor, project, text, status="suggested", origin="capture",
+                                       note="Suggested from a finished agent session",
+                                       source={"label": label, "kind": kind, "excerpt": redact(_s(c.get("excerpt"), 800))[0],
+                                               "locator": {"line": line, "role": _s(c.get("role"), 20), "session_id": sid or None,
+                                                           "message_id": _s(c.get("message_id"), 80) or None,
+                                                           "file_sha256": file_sha, "filename": filename, "retained": False},
+                                               "content_sha256": _s(c.get("content_sha256"), 64) or None,
+                                               "verification": "unverifiable",
+                                               "verification_note": "The conversation stayed on the developer's computer; "
+                                                                    "only this excerpt was sent."})
+            created.append(did)
+        n = payload.get("messages") if isinstance(payload.get("messages"), int) else 0
+        db.execute("""INSERT INTO imports(org_id,project_id,kind,filename,file_sha256,imported_by,imported_at,messages_scanned,
+                      candidates_created,ai_used) VALUES (?,?,?,?,?,?,?,?,?,0)""",
+                   (actor.org_id, project["id"], kind, filename, file_sha, actor.user_id, core.now(), n, len(created)))
+        core.audit(db, actor, "capture", "project", project["id"], kind=kind, created=len(created))
+    return {"status": "ok", "created": len(created), "duplicates_skipped": skipped}

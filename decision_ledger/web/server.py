@@ -63,12 +63,40 @@ def build(cfg):
     return App(cfg)
 
 
+def _port_free(host: str, port: int) -> bool:
+    import socket
+    fam = socket.AF_INET6 if ":" in host else socket.AF_INET
+    with socket.socket(fam, socket.SOCK_STREAM) as s:
+        if os.name != "nt":
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            s.bind((host, port))
+        except OSError:
+            return False
+    return True
+
+
+def choose_port(host: str, port: int | None, edition: str) -> int:
+    """Use the requested port, or 8765. The local edition moves to the next free port if the default is taken."""
+    explicit = port or os.environ.get("DL_PORT") or os.environ.get("PORT")
+    wanted = int(explicit or 8765)
+    if _port_free(host, wanted):
+        return wanted
+    if not explicit and edition == "local":
+        for p in range(wanted + 1, wanted + 20):
+            if _port_free(host, p):
+                print(f"Port {wanted} is in use by another program; using {p} instead.", flush=True)
+                return p
+    raise SystemExit(f"Port {wanted} is already in use by another program. Start with another port, "
+                     f"for example: decision-ledger serve --port {wanted + 1}")
+
+
 def serve(cfg, host: str | None = None, port: int | None = None, open_browser: bool = False):
     app = build(cfg)
     host = host or (os.environ.get("DL_HOST") or ("127.0.0.1" if cfg.edition == "local" else "0.0.0.0"))
-    port = port or int(os.environ.get("DL_PORT") or os.environ.get("PORT") or 8765)
     if cfg.edition == "local" and host not in ("127.0.0.1", "localhost", "::1"):
         raise SystemExit("The local edition has a single built-in user and must listen on localhost only.")
+    port = choose_port(host, port, cfg.edition)
     stop = threading.Event()
     threading.Thread(target=_maintenance, args=(cfg, stop), daemon=True).start()
     shown = "127.0.0.1" if host in ("0.0.0.0", "::") else host
@@ -88,6 +116,11 @@ def serve(cfg, host: str | None = None, port: int | None = None, open_browser: b
         # Forwarded headers are interpreted by the app itself, only when DL_TRUST_PROXY=1.
         waitress.serve(app, host=host, port=port, threads=8, ident="decision-ledger")
     except ImportError:
+        pass
+    else:
+        stop.set()
+        return
+    try:
         with make_server(host, port, app, server_class=_ThreadingWSGIServer, handler_class=_QuietHandler) as httpd:
             try:
                 httpd.serve_forever()

@@ -296,3 +296,22 @@ def test_every_page_links_to_source_code(server):
     url3, _ = server(edition="selfhost", source_url="javascript:alert(1)")
     text3 = Client(url3).get("/about")[1]
     assert "javascript:" not in text3 and "AGPL-3.0" in text3
+
+
+def test_busy_port_is_reported_or_skipped(monkeypatch):
+    import socket
+    from decision_ledger.web import server as srv
+    monkeypatch.delenv("DL_PORT", raising=False)
+    monkeypatch.delenv("PORT", raising=False)
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        s.listen()
+        busy = s.getsockname()[1]
+        monkeypatch.setenv("DL_PORT", str(busy))
+        with pytest.raises(SystemExit, match=f"Port {busy} is already in use"):
+            srv.choose_port("127.0.0.1", None, "local")
+        monkeypatch.delenv("DL_PORT")
+        monkeypatch.setattr(srv, "_port_free", lambda h, p: p != 8765)
+        assert srv.choose_port("127.0.0.1", None, "local") == 8766
+        with pytest.raises(SystemExit):
+            srv.choose_port("127.0.0.1", None, "selfhost")

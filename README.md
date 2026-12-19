@@ -248,7 +248,9 @@ Then open `https://<your domain>/setup`, enter the setup token, and create the f
 
 ### Hostinger VPS
 
-These are generic Docker-on-VPS steps. I have not run them on a Hostinger account, and Hostinger's control panel may differ.
+These are generic Docker-on-VPS steps. They have not yet been run on a Hostinger VPS, and Hostinger's control panel may differ.
+
+> **Referral link:** [Get a Hostinger VPS](https://www.hostinger.com?REFERRALCODE=S7ZNOTABODCM). This is a referral link. You get 20% off your first Hostinger purchase, and the maintainer earns a commission on it, at no extra cost to you. Decision Ledger is not affiliated with or endorsed by Hostinger, and any VPS provider works.
 
 1. Choose a VPS plan running Ubuntu, or Hostinger's Docker template if one is offered. 1 vCPU and 1–2 GB of RAM is plenty for a small team.
 2. Connect with SSH. Install Docker Engine and the compose plugin if they are missing, using Docker's official instructions for Ubuntu.
@@ -256,11 +258,11 @@ These are generic Docker-on-VPS steps. I have not run them on a Hostinger accoun
 4. Create a DNS `A` record for your domain pointing at the VPS IP. In the VPS firewall, allow ports 22, 80 and 443.
 5. Follow "Any Docker host" above, using `--profile tls`.
 
-The `/self-hosting` page can show an **optional Hostinger affiliate link**:
+The `/self-hosting` page of a running server can also show a **Hostinger referral or affiliate link**:
 
-- It appears only when `DL_HOSTINGER_AFFILIATE_URL` is set to an `https://` URL. **It is unset by default.**
+- It appears only when `DL_HOSTINGER_AFFILIATE_URL` is set to an `https://` URL. **It is unset by default**, so your own installation never shows the maintainer's link, or any link, unless you set one.
 - The page shows a disclosure from `DL_AFFILIATE_DISCLOSURE` and says Decision Ledger is not affiliated with Hostinger.
-- No partnership or commission is claimed. The owner must supply a real link, and confirm any affiliate relationship, before setting it.
+- Only set it to a link from your own Hostinger referral or affiliate account.
 
 ### Without Docker
 
@@ -528,14 +530,14 @@ Results on 2026-12-19, macOS (Apple silicon), Python 3.13:
 - **Not verified:**
   - **Stripe:** a Stripe test-mode (sandbox) account with the product and both euro prices now exists, but the app has not yet been run against it, because that needs a test secret key and a public webhook address. The webhook and Checkout code were tested against signed fixtures and a local fake API.
   - **Anthropic API suggestions:** no API key in this environment, so `ai.py` has not been run against the live API.
-  - **Hostinger:** no account.
+  - **Hostinger:** the referral link above is the maintainer's real Hostinger referral link. The VPS steps have not been run on Hostinger yet.
   - **Windows.**
   - **Hosted service:** nothing has been deployed. No hosted service is live and billing is not operational.
 
 **Decisions only the owner can make:**
 
 - Put the Stripe test keys into the server's `.env`, and later complete Stripe's live-account verification (identity and bank details) before taking real payments.
-- Provide a real Hostinger affiliate link and confirm the affiliate relationship, or leave it unset.
+- Add the "Deploy to Hostinger" button once Hostinger's open-source partner program opens (the maintainer is on its waitlist).
 - Choose a domain and server for any hosted deployment.
 
 ---

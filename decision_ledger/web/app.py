@@ -996,8 +996,10 @@ only administrator hooks), use one of these:</p>
         toks = self.db.execute("""SELECT t.*, p.slug FROM api_tokens t LEFT JOIN projects p ON p.id=t.project_id
                                   WHERE t.org_id=? AND t.revoked_at IS NULL AND (t.user_id=? OR ?) ORDER BY t.id DESC""",
                                (a.org_id, a.user_id, int(a.is_org_admin))).fetchall()
+        def revoke(t):
+            return ui.post_button(f"/tokens/{t['id']}/revoke", "Revoke", csrf, cls="btn small danger", aria=f"Revoke token {t['name']}")
         trs = "".join(f'<tr><td>{h(t["name"])}</td><td>{h(t["slug"] or "all projects")}</td><td>{h(t["scope"])}</td>'
-                      f'<td>{ui.when(t["last_used_at"]) or "never"}</td><td>{ui.post_button(f"/tokens/{t["id"]}/revoke", "Revoke", csrf, cls="btn small danger", aria=f"Revoke token {t["name"]}")}</td></tr>'
+                      f'<td>{ui.when(t["last_used_at"]) or "never"}</td><td>{revoke(t)}</td></tr>'
                       for t in toks)
         body += (f'<section class="card" aria-labelledby="tok-h"><h2 id="tok-h">API tokens</h2>'
                  + (f'<div class="tablewrap"><table><thead><tr><th scope="col">Name</th><th scope="col">Project</th><th scope="col">Scope</th>'

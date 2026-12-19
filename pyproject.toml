@@ -3,14 +3,36 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "decision-ledger"
+# The command and the app are "decision-ledger"; "decision-ledger" on PyPI belongs to an unrelated project.
+name = "harddecision"
 version = "2.0.0"
-description = "Human-reviewed decision ledger for Claude Code and Codex projects"
-readme = "README.md"
+description = "Decision Ledger: human-approved project decisions, given to Claude Code and Codex at the start of every session"
+readme = {file = "PYPI.md", content-type = "text/markdown"}
 requires-python = ">=3.10"
 license = "AGPL-3.0-only"
 license-files = ["LICENSE"]
 dependencies = []
+authors = [{name = "RaitonGG"}]
+keywords = ["claude-code", "codex", "ai-agents", "decisions", "adr", "context", "hooks", "self-hosted"]
+classifiers = [
+  "Development Status :: 5 - Production/Stable",
+  "Environment :: Console",
+  "Environment :: Web Environment",
+  "Intended Audience :: Developers",
+  "Operating System :: MacOS",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Topic :: Software Development",
+  "Topic :: Software Development :: Documentation",
+]
+
+[project.urls]
+Homepage = "https://github.com/RaitonGG/decision-ledger"
+Documentation = "https://github.com/RaitonGG/decision-ledger#readme"
+Source = "https://github.com/RaitonGG/decision-ledger"
+Issues = "https://github.com/RaitonGG/decision-ledger/issues"
+"Commercial license" = "https://github.com/RaitonGG/decision-ledger/blob/main/COMMERCIAL-LICENSE.md"
 
 [project.optional-dependencies]
 server = ["waitress>=3.0"]

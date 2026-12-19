@@ -113,6 +113,8 @@ def layout(title: str, body: str, *, ctx: dict) -> str:
     for kind, msg in ctx.get("flash") or []:
         role = "alert" if kind == "error" else "status"
         flash += f'<div class="flash flash-{h(kind)}" role="{role}">{h(msg)}</div>'
+    src = ctx.get("source_url") or ""
+    source = f' · <a href="{h(src)}">Source code</a> (AGPL-3.0)' if src else " · AGPL-3.0"
     edition = {"local": "Local", "selfhost": "Self-hosted", "hosted": "Team"}.get(ctx.get("edition", ""), "")
     return f"""<!doctype html>
 <html lang="en">
@@ -136,7 +138,7 @@ def layout(title: str, body: str, *, ctx: dict) -> str:
 </main>
 <footer class="foot">
   <p>Decision Ledger keeps decisions a person approved and hands them to coding agents at session start.
-  Agents are not guaranteed to follow them. <a href="/about">How it works</a> · <a href="/self-hosting">Self-hosting</a></p>
+  Agents are not guaranteed to follow them. <a href="/about">How it works</a> · <a href="/self-hosting">Self-hosting</a>{source}</p>
 </footer>
 </body>
 </html>"""

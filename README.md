@@ -15,7 +15,7 @@ There are three editions, all built from this one codebase:
 | `selfhost` | A team on its own server, e.g. a Hostinger VPS | Accounts, invitations, project roles | None. It never needs our subscription. |
 | `hosted` | A team service run by the owner | Sign-up, organizations, project roles | Optional Stripe subscription. It is off unless configured. |
 
-> **License: none has been chosen yet.** This repository had no license file, and I have not added one. The owner must pick one (for example MIT, Apache-2.0 or AGPL-3.0) before the code is published as open source. Until then, nobody else has permission to use or redistribute it.
+> **License: [GNU AGPL-3.0](LICENSE), with a [commercial license](COMMERCIAL-LICENSE.md) available.** You may use, change and share Decision Ledger for free, including at work. If you distribute it, or run a changed version as a service for others, you must publish your full source under AGPL-3.0. Companies that can't or won't do that can buy a commercial license instead. See [License](#license).
 
 ---
 
@@ -35,6 +35,7 @@ There are three editions, all built from this one codebase:
 12. [Operating costs and unknowns](#operating-costs-and-unknowns)
 13. [Tests](#tests)
 14. [What is verified and what is not](#what-is-verified-and-what-is-not)
+15. [License](#license)
 
 ---
 
@@ -312,6 +313,7 @@ All settings are environment variables. `deploy/.env.example` has a commented co
 | `DL_BASE_URL` | – | Public URL, used for links and the Origin check |
 | `DL_SECURE_COOKIES` | `0` | Set to `1` behind HTTPS |
 | `DL_TRUST_PROXY` | `0` | Trust `X-Forwarded-*` headers. Only enable this behind your own proxy. |
+| `DL_SOURCE_URL` | this repository | The "Source code" link in every page footer. AGPL-3.0 requires that users of a modified version running as a service can get its source, so point this at your modified source if you change the code. |
 | `DL_SETUP_TOKEN` | random, printed at start | Token required by `/setup` |
 | `DL_ALLOW_SIGNUP` | `0` | Open sign-up (hosted edition) |
 | `DL_AI_ENABLED`, `DL_DISABLE_AI`, `DL_AI_MODEL`, `ANTHROPIC_API_KEY` | off | Optional AI suggestions |
@@ -529,7 +531,24 @@ Results on 2026-12-19, macOS (Apple silicon), Python 3.13:
 
 **Decisions only the owner can make:**
 
-- Choose a license.
 - Provide Stripe test or live credentials and a price, and decide whether to charge at all.
 - Provide a real Hostinger affiliate link and confirm the affiliate relationship, or leave it unset.
 - Choose a domain and server for any hosted deployment.
+
+---
+
+## License
+
+Copyright (C) 2026 RaitonGG and contributors.
+
+Decision Ledger is free software: you can redistribute it and/or modify it under the terms of the [GNU Affero General Public License version 3](LICENSE) as published by the Free Software Foundation. It is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the license for details.
+
+In plain words (the license text is what counts):
+
+- **Free to use** for anyone, for any purpose, including inside a company.
+- **Changes stay open.** If you distribute Decision Ledger or a changed version, or let people use a changed version over a network (for example as a hosted service), you must offer them the complete source of your version under AGPL-3.0. Every page links to the source; set `DL_SOURCE_URL` to your own copy if you change the code.
+- **Commercial license.** If your company wants to build Decision Ledger into a closed-source product or service, or can't accept the AGPL terms, buy a commercial license. See [COMMERCIAL-LICENSE.md](COMMERCIAL-LICENSE.md).
+
+Contributions are accepted under the [Contributor License Agreement](CLA.md), so the project can keep offering both licenses. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+The files in `legacy/` are the original prototype, kept for reference, and are covered by the same license.

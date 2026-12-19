@@ -285,3 +285,14 @@ def test_html_escaping(server):
     _, text, _ = c.post("/p/shop/new", {"text": "<script>alert(1)</script>", "source": "<img src=x onerror=alert(1)>"})
     assert "<script>alert(1)</script>" not in text and "&lt;script&gt;" in text
     assert "<img src=x" not in text
+
+
+def test_every_page_links_to_source_code(server):
+    url, _ = server(edition="selfhost")
+    text = Client(url).get("/about")[1]
+    assert '<a href="https://github.com/RaitonGG/decision-ledger">Source code</a> (AGPL-3.0)' in text
+    url2, _ = server(edition="selfhost", source_url="https://example.com/my-fork")
+    assert 'href="https://example.com/my-fork"' in Client(url2).get("/about")[1]
+    url3, _ = server(edition="selfhost", source_url="javascript:alert(1)")
+    text3 = Client(url3).get("/about")[1]
+    assert "javascript:" not in text3 and "AGPL-3.0" in text3

@@ -54,6 +54,9 @@ class Config:
     backup_interval_hours: int | None = None
     backup_keep: int = 14
     trust_proxy: bool = False
+    # AGPL-3.0 section 13: users of a network service must be offered the source.
+    # If you run a modified version, point this at your modified source.
+    source_url: str = "https://github.com/RaitonGG/decision-ledger"
 
     @property
     def billing_enabled(self) -> bool:
@@ -111,6 +114,7 @@ def load(**overrides) -> Config:
         backup_interval_hours=_int("DL_BACKUP_INTERVAL_HOURS", None),
         backup_keep=_int("DL_BACKUP_KEEP", 14),
         trust_proxy=_bool("DL_TRUST_PROXY"),
+        source_url=e("DL_SOURCE_URL", "https://github.com/RaitonGG/decision-ledger"),
     )
     for k, v in overrides.items():
         setattr(cfg, k, v)

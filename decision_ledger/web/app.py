@@ -127,7 +127,8 @@ class App:
         flash = self.flashes.pop(req.cookies.get("dl_session") or "", [])
         ctx = {"user": req.state.get("user"), "orgs": req.state.get("orgs"), "org": req.state.get("org"),
                "csrf": req.state.get("csrf", ""), "flash": flash, "multi_user": self.cfg.multi_user,
-               "edition": self.cfg.edition, "path": req.path}
+               "edition": self.cfg.edition, "path": req.path,
+               "source_url": self.cfg.source_url if self.cfg.source_url.startswith("https://") else ""}
         resp = Response(ui.layout(title, body, ctx=ctx), status)
         if not req.state.get("user") and not req.cookies.get("dl_pre"):
             pre = secrets.token_urlsafe(24)

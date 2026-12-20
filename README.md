@@ -1,6 +1,8 @@
-# Decision Ledger
+# Hard Decision
 
-Decision Ledger records the decisions behind a software project, keeps a link to where each was made, and asks a person to approve each one. Approved decisions are added to the context of Claude Code and Codex sessions.
+*Formerly called Decision Ledger. Setups made under the old name keep working; see [Renamed from Decision Ledger](#renamed-from-decision-ledger).*
+
+Hard Decision records the decisions behind a software project, keeps a link to where each was made, and asks a person to approve each one. Approved decisions are added to the context of Claude Code and Codex sessions.
 
 - Every decision has a source reference. The interface states whether that source could be checked.
 - **Only approved decisions are given to agents.** Editing an approved decision, or adding a source to it, sends it back to review. It is not given to agents again until someone approves the new revision.
@@ -15,7 +17,7 @@ There are three editions, all built from this one codebase:
 | `selfhost` | A team on its own server, e.g. a Hostinger VPS | Accounts, invitations, project roles | None. It never needs our subscription. |
 | `hosted` | A team service run by the owner | Sign-up, organizations, project roles | Optional Stripe subscription. It is off unless configured. |
 
-> **License: [GNU AGPL-3.0](LICENSE), with a [commercial license](COMMERCIAL-LICENSE.md) available.** You may use, change and share Decision Ledger for free, including at work. If you distribute it, or run a changed version as a service for others, you must publish your full source under AGPL-3.0. Companies that can't or won't do that can buy a commercial license instead. See [License](#license).
+> **License: [GNU AGPL-3.0](LICENSE), with a [commercial license](COMMERCIAL-LICENSE.md) available.** You may use, change and share Hard Decision for free, including at work. If you distribute it, or run a changed version as a service for others, you must publish your full source under AGPL-3.0. Companies that can't or won't do that can buy a commercial license instead. See [License](#license).
 
 ---
 
@@ -29,7 +31,7 @@ There are three editions, all built from this one codebase:
 6. [Hosted team edition and billing](#hosted-team-edition-and-billing)
 7. [Configuration reference](#configuration-reference)
 8. [Backup, restore and updates](#backup-restore-and-updates)
-9. [Upgrading from the v1 prototype](#upgrading-from-the-v1-prototype)
+9. [Upgrading from the v1 prototype](#upgrading-from-the-v1-prototype) and [Renamed from Decision Ledger](#renamed-from-decision-ledger)
 10. [Architecture](#architecture)
 11. [Security and privacy](#security-and-privacy)
 12. [Operating costs and unknowns](#operating-costs-and-unknowns)
@@ -46,50 +48,58 @@ You need Python 3.10 or newer (tested on 3.13 and 3.14). The core has no depende
 **1. Install:**
 
 ```bash
-python3 -m venv ~/.decision-ledger && ~/.decision-ledger/bin/pip install "git+https://github.com/RaitonGG/decision-ledger"
+pipx install "git+https://github.com/RaitonGG/hard-decision"
 ```
 
-(Then use `~/.decision-ledger/bin/decision-ledger`, or add `~/.decision-ledger/bin` to your `PATH`. From a checkout, `pip install .` works too.)
+[pipx](https://pipx.pypa.io/) installs a Python program in its own folder and puts its command on your `PATH` (on macOS: `brew install pipx`, then `pipx ensurepath`). Without pipx:
+
+```bash
+python3 -m venv ~/.hard-decision && ~/.hard-decision/bin/pip install "git+https://github.com/RaitonGG/hard-decision"
+```
+
+Then use `~/.hard-decision/bin/hard-decision`, or add `~/.hard-decision/bin` to your `PATH`. From a checkout, `pip install .` works too.
+
+**Where the `hard-decision` command comes from:** the package declares a command-line entry point in `pyproject.toml`. Installing it writes a small launcher called `hard-decision` into the install's `bin` folder. Once that folder is on your `PATH`, the command works in any terminal. Update with `pipx upgrade hard-decision` (or the same `pip install` command with `--upgrade`).
 
 **2. Set up the code folder you work on with Claude Code or Codex:**
 
 ```bash
 cd /path/to/your/code
-decision-ledger setup
+hard-decision setup
 ```
 
 This one command:
 
 - creates a project named after the folder (or use `--name "My project"` for an existing one);
-- links the folder to it (`.decision-ledger.json`);
+- links the folder to it (`.hard-decision.json`);
 - adds the hooks for every agent found on this computer: Claude Code in `.claude/settings.local.json`, Codex in `~/.codex/hooks.json`;
 - turns on **suggestions from finished sessions** for the project (add `--no-capture` to leave them off).
 
-**3. Work as usual.** Each new session in that folder starts with the project's approved decisions. When a session ends, or its conversation is compacted, Decision Ledger reads that conversation on your computer and adds anything that looks like a decision ("we decided…", "from now on…", "don't use…") as a suggestion.
+**3. Work as usual.** Each new session in that folder starts with the project's approved decisions. When a session ends, or its conversation is compacted, Hard Decision reads that conversation on your computer and adds anything that looks like a decision ("we decided…", "from now on…", "don't use…") as a suggestion.
 
 **4. Now and then, review:**
 
 ```bash
-decision-ledger serve --open
+hard-decision serve --open
 ```
 
 Approve the suggestions that are real decisions and reject the rest; tick several and use **Approve selected**, **Reject selected** or **Reject all shown** to go faster. Only approved decisions reach the agent. Rejected suggestions, and close variants of them, are not suggested again.
 
 The server listens on `127.0.0.1:8765` only (or the next free port if that one is taken). It prints a private sign-in link that works only while that process runs. Requests that arrive with a different `Host` header are refused, which blocks DNS-rebinding attacks.
 
-The ledger is kept in `~/.local/share/decision-ledger/ledger.sqlite3`. To use another path, set `DL_DB` or pass `--db`.
+The ledger is kept in `~/.local/share/hard-decision/ledger.sqlite3`. To use another path, set `DL_DB` or pass `--db`.
 
 Everything in the web interface is also available on the command line:
 
 ```bash
-decision-ledger init-project "Checkout service"
-decision-ledger --project checkout-service add "Use PostgreSQL 16 for the main database" --source "Kickoff call 2026-12-10"
-decision-ledger --project checkout-service list --status pending
-decision-ledger --project checkout-service approve 1
-decision-ledger --project checkout-service export --format markdown
+hard-decision init-project "Checkout service"
+hard-decision --project checkout-service add "Use PostgreSQL 16 for the main database" --source "Kickoff call 2026-12-10"
+hard-decision --project checkout-service list --status pending
+hard-decision --project checkout-service approve 1
+hard-decision --project checkout-service export --format markdown
 ```
 
-Run `decision-ledger --help` to see every command. Running `python -m decision_ledger` does the same thing.
+Run `hard-decision --help` to see every command. Running `python -m hard_decision` does the same thing.
 
 ## Using the ledger
 
@@ -131,20 +141,20 @@ Organization owners and admins act as maintainers on every project.
 
 ## Claude Code and Codex
 
-Decision Ledger uses only hooks that both agents document:
+Hard Decision uses only hooks that both agents document:
 
-| Hook | What Decision Ledger does |
+| Hook | What Hard Decision does |
 |---|---|
 | `SessionStart` | Prints the linked project's approved decisions; the agent adds them to its context. |
 | `SessionEnd`, `PreCompact` | If the project has suggestions from sessions switched on, starts a background scan of the session's transcript (`transcript_path` in the hook input). Prints nothing. |
 
-`decision-ledger setup` installs all three. To do it step by step instead:
+`hard-decision setup` installs all three. To do it step by step instead:
 
 ```bash
 cd /path/to/your/repo
-decision-ledger link checkout-service                     # writes .decision-ledger.json
-decision-ledger install claude --scope project            # .claude/settings.json
-decision-ledger install codex  --scope user               # $CODEX_HOME/hooks.json (~/.codex/hooks.json)
+hard-decision link checkout-service                     # writes .hard-decision.json
+hard-decision install claude --scope project            # .claude/settings.json
+hard-decision install codex  --scope user               # $CODEX_HOME/hooks.json (~/.codex/hooks.json)
 ```
 
 The hook prints the approved decisions of the linked project:
@@ -152,7 +162,7 @@ The hook prints the approved decisions of the linked project:
 - **Claude Code:** as `hookSpecificOutput.additionalContext`.
 - **Codex:** as `additionalContext`, with `additionalContextLimit: 4000`.
 
-The hook never fails a session. If the ledger can't be read, it adds nothing and writes the reason to `~/.cache/decision-ledger/hook-log.jsonl`.
+The hook never fails a session. If the ledger can't be read, it adds nothing and writes the reason to `~/.cache/hard-decision/hook-log.jsonl`.
 
 ### When decisions are supplied
 
@@ -169,37 +179,46 @@ The hook entry has no matcher, so it runs for all of these.
 
 - **Claude Code:**
   - Hooks in `.claude/settings.json` may need to be reviewed in `/hooks` before they run.
-  - `additionalContext` is capped at 10,000 characters. Decision Ledger keeps its text under 9,500 characters and states how many approved decisions it left out.
+  - `additionalContext` is capped at 10,000 characters. Hard Decision keeps its text under 9,500 characters and states how many approved decisions it left out.
 - **Codex:**
   - Hooks that are not admin-managed must be reviewed and trusted in `/hooks` before they run. Trust is tied to the hook's hash.
   - Project hooks in `.codex/hooks.json` load only in projects you have marked as trusted.
   - The user-level `$CODEX_HOME/hooks.json` is the simplest setup.
-  - The default context limit is 2,500 tokens. Decision Ledger sets 4,000.
+  - The default context limit is 2,500 tokens. Hard Decision sets 4,000.
   - Codex ignores the output of the `PreCompact`/`PostCompact` events, so the post-compaction path is `SessionStart` with `compact`.
-- **Windows:** the hook command `PYTHONPATH=… python -m decision_ledger hook …` uses POSIX shell syntax and has not been tested on Windows. If you install the package with pip, the `PYTHONPATH` prefix is left out.
+- **Windows:** the hook command `PYTHONPATH=… python -m hard_decision hook …` uses POSIX shell syntax and has not been tested on Windows. If you install the package with pip, the `PYTHONPATH` prefix is left out.
 
 ### Without hooks (manual reload)
 
 ```bash
-decision-ledger --project checkout-service context              # print the exact text the hook would send
-decision-ledger --project checkout-service write-context AGENTS.md   # or CLAUDE.md: a managed block between markers
-decision-ledger --project checkout-service export --format markdown
+hard-decision --project checkout-service context              # print the exact text the hook would send
+hard-decision --project checkout-service write-context AGENTS.md   # or CLAUDE.md: a managed block between markers
+hard-decision --project checkout-service export --format markdown
 ```
 
 Each project's **Connect** section in the web interface shows which folders or computers are connected, the setup steps, an exact preview of the context and its size, and export downloads.
 
 ### Team server
 
-On a self-hosted or hosted server, each developer connects their code folder once:
+The server, whether self-hosted or the hosted edition, holds the decisions, the review screens and the accounts. Claude Code and Codex run on each developer's computer, and so do their hooks, so **each developer also installs the `hard-decision` command** on their own computer. The hooks use it to fetch approved decisions when a session starts and to read the finished session locally. Conversations never leave the computer; only the redacted suggested sentences are sent.
+
+| What | Where it runs | Who sets it up |
+|---|---|---|
+| Server: web app, database, accounts | A server (Docker, a VPS, or the hosted edition) | Once, by whoever runs it |
+| The `hard-decision` command and the agent hooks | Each developer's computer | Each developer, once |
+| `.hard-decision.json` (project name and server address, no secret) | The code folder | Written by `connect`; safe to commit so teammates get the link |
+| The connection token | `~/.config/hard-decision/credentials.json`, mode 600 | Written by `connect`; never commit it |
+
+Nothing goes in a `.env` file. Each developer connects their code folder once:
 
 1. Open the project's **Connect** section and press **Create token**. The token is shown once.
-2. Install the command-line tool (`pip install "git+https://github.com/RaitonGG/decision-ledger"`), then run this in the code folder and paste the token when asked:
+2. Install the command-line tool (`pipx install "git+https://github.com/RaitonGG/hard-decision"`, see [Quick start](#quick-start-local)), then run this in the code folder and paste the token when asked:
 
 ```bash
-decision-ledger connect https://ledger.example.com/p/checkout-service
+hard-decision connect https://ledger.example.com/p/checkout-service
 ```
 
-That one command checks the token, saves it with mode 600, links the folder (`.decision-ledger.json`) and adds the hooks for every agent found on the computer. Nothing is changed if the token or address is wrong.
+That one command checks the token, saves it with mode 600, links the folder (`.hard-decision.json`) and adds the hooks for every agent found on the computer. Nothing is changed if the token or address is wrong.
 
 From then on:
 
@@ -207,13 +226,13 @@ From then on:
 - **Session end or compaction**, if the project has suggestions from sessions switched on: a background worker asks the server whether the project wants suggestions, reads the transcript **on the developer's computer**, and sends only the candidate sentences, each with a short excerpt, after removing secrets and email addresses. The server redacts them again and stores them as **suggestions**. A session with no candidates sends nothing. Add `--no-capture` to `connect` to keep one folder out of this.
 - The Connect section lists each connected computer, what its token may do and when it was last used. **Disconnect** revokes the token.
 
-A token made by a contributor, reviewer or maintainer can read approved decisions and submit suggestions; a viewer's token can only read. No token can approve, edit or delete. `decision-ledger sync push` sends local decisions to the server; they arrive there as **pending**, not approved. The older step-by-step commands (`login`, `link --server`, `install`) still work.
+A token made by a contributor, reviewer or maintainer can read approved decisions and submit suggestions; a viewer's token can only read. No token can approve, edit or delete. `hard-decision sync push` sends local decisions to the server; they arrive there as **pending**, not approved. The older step-by-step commands (`login`, `link --server`, `install`) still work.
 
 ## Importing conversations and finding decisions
 
 There are two ways conversations are scanned, and both are under your control:
 
-- **Suggestions from finished sessions** (per project; offered as a ticked box when you create a project in the web interface, and turned on by `decision-ledger setup`). When a Claude Code or Codex session in a linked folder ends or is compacted, its transcript is scanned on your computer. The session-end hooks get about a second, so the hook only starts a background worker and returns. The same transcript is never scanned twice, a decision text that already exists in the project (including rejected ones) is not suggested again, and with a ledger on the same computer nothing is sent anywhere. For folders connected to a team server, only the redacted candidate sentences are sent; see [Team server](#team-server). Switch it on or off in the project's **Connect** section or its settings.
+- **Suggestions from finished sessions** (per project; offered as a ticked box when you create a project in the web interface, and turned on by `hard-decision setup`). When a Claude Code or Codex session in a linked folder ends or is compacted, its transcript is scanned on your computer. The session-end hooks get about a second, so the hook only starts a background worker and returns. The same transcript is never scanned twice, a decision text that already exists in the project (including rejected ones) is not suggested again, and with a ledger on the same computer nothing is sent anywhere. For folders connected to a team server, only the redacted candidate sentences are sent; see [Team server](#team-server). Switch it on or off in the project's **Connect** section or its settings.
 - **Importing a file you choose**, as below. Nothing else is read.
 
 **What counts as a suggestion.** Sentences in *your* messages with decision phrasing ("we decided", "from now on", "never", "don't", "must", "let's use"…). Left out on purpose:
@@ -225,8 +244,8 @@ There are two ways conversations are scanned, and both are under your control:
 This is pattern matching, so some noise still gets through and some real decisions are phrased in ways it misses; that is why everything arrives as a suggestion for a person to review.
 
 ```bash
-decision-ledger transcripts                         # list local Claude Code / Codex transcripts (read only)
-decision-ledger --project checkout-service import ~/.claude/projects/<dir>/<session>.jsonl
+hard-decision transcripts                         # list local Claude Code / Codex transcripts (read only)
+hard-decision --project checkout-service import ~/.claude/projects/<dir>/<session>.jsonl
 ```
 
 In the web interface, use **Import a conversation** (in a project's Review or Decisions section) to upload a file.
@@ -309,7 +328,7 @@ These are generic Docker-on-VPS steps. They have not yet been run on a Hostinger
 The `/self-hosting` page of a running server can also show a **Hostinger referral or affiliate link**:
 
 - It appears only when `DL_HOSTINGER_AFFILIATE_URL` is set to an `https://` URL. **It is unset by default**, so your own installation never shows the maintainer's link, or any link, unless you set one.
-- The page shows a disclosure from `DL_AFFILIATE_DISCLOSURE` and says Decision Ledger is not affiliated with Hostinger.
+- The page shows a disclosure from `DL_AFFILIATE_DISCLOSURE` and says Hard Decision is not affiliated with Hostinger.
 - Only set it to a link from your own Hostinger referral or affiliate account.
 
 ### Without Docker
@@ -317,7 +336,7 @@ The `/self-hosting` page of a running server can also show a **Hostinger referra
 ```bash
 pip install ".[server]"
 DL_EDITION=selfhost DL_DB=/srv/ledger/ledger.sqlite3 DL_BASE_URL=https://ledger.example.com \
-  DL_SECURE_COOKIES=1 DL_TRUST_PROXY=1 decision-ledger serve --port 8765
+  DL_SECURE_COOKIES=1 DL_TRUST_PROXY=1 hard-decision serve --port 8765
 ```
 
 Run it under systemd, behind a TLS reverse proxy.
@@ -361,7 +380,7 @@ All settings are environment variables. `deploy/.env.example` has a commented co
 | Variable | Default | Purpose |
 |---|---|---|
 | `DL_EDITION` | `local` | `local`, `selfhost` or `hosted` |
-| `DL_DB` | `~/.local/share/decision-ledger/ledger.sqlite3` | SQLite database path |
+| `DL_DB` | `~/.local/share/hard-decision/ledger.sqlite3` | SQLite database path |
 | `DL_HOST` / `DL_PORT` | `127.0.0.1` (local) or `0.0.0.0` / `8765` | Listen address |
 | `DL_BASE_URL` | – | Public URL, used for links and the Origin check |
 | `DL_SECURE_COOKIES` | `0` | Set to `1` behind HTTPS |
@@ -374,25 +393,25 @@ All settings are environment variables. `deploy/.env.example` has a commented co
 | `DL_FREE_MAX_PROJECTS`, `DL_FREE_MAX_MEMBERS` | – | Free plan limits when billing is on |
 | `DL_BACKUP_DIR`, `DL_BACKUP_INTERVAL_HOURS`, `DL_BACKUP_KEEP` | –, off, 14 | Automatic backups |
 | `DL_HOSTINGER_AFFILIATE_URL`, `DL_AFFILIATE_DISCLOSURE` | unset | Optional affiliate link |
-| `DECISION_LEDGER_TOKEN` | – | API token for hooks and sync with a team server |
+| `HARD_DECISION_TOKEN` | – | API token for hooks and sync with a team server |
 
 ## Backup, restore and updates
 
 **Backups.** Each backup uses SQLite's online backup API, so it is consistent even while the server is running. It is then integrity-checked, saved with mode 600, and recorded with its SHA-256 hash.
 
 ```bash
-decision-ledger backup                     # -> $DL_BACKUP_DIR or next to the database
-decision-ledger verify-backup FILE
-decision-ledger restore FILE               # asks first; saves the current database as *.before-restore-*.bak
+hard-decision backup                     # -> $DL_BACKUP_DIR or next to the database
+hard-decision verify-backup FILE
+hard-decision restore FILE               # asks first; saves the current database as *.before-restore-*.bak
 ```
 
 **Docker.**
 
 ```bash
-docker compose -f deploy/docker-compose.yml exec app decision-ledger backup
+docker compose -f deploy/docker-compose.yml exec app hard-decision backup
 docker compose -f deploy/docker-compose.yml exec app sh -c 'ls -l /data/backups'
 docker compose -f deploy/docker-compose.yml cp app:/data/backups/<file> ./      # keep a copy off the server
-docker compose -f deploy/docker-compose.yml exec app decision-ledger restore /data/backups/<file> --yes
+docker compose -f deploy/docker-compose.yml exec app hard-decision restore /data/backups/<file> --yes
 docker compose -f deploy/docker-compose.yml restart app
 ```
 
@@ -408,6 +427,23 @@ docker compose -f deploy/docker-compose.yml up -d --build    # data stays in the
 ```
 
 Database schema changes run automatically at startup. Take a backup before updating.
+
+## Renamed from Decision Ledger
+
+The project was called Decision Ledger until version 2.0.0. Everything set up under the old name keeps working without changes:
+
+| Old | New | What happens to the old one |
+|---|---|---|
+| `decision-ledger` command | `hard-decision` | Still installed as an alias |
+| `python -m decision_ledger` (in hooks) | `python -m hard_decision` | Still runs. `hard-decision setup` or `connect` replaces old hooks with new ones instead of adding duplicates |
+| `.decision-ledger.json` link file | `.hard-decision.json` | Still read. Linking the folder again writes the new file and removes the old one |
+| `~/.local/share/decision-ledger/ledger.sqlite3` | `~/.local/share/hard-decision/ledger.sqlite3` | Still used if it exists and no new ledger does. Nothing is moved |
+| `~/.config/decision-ledger/`, `~/.cache/decision-ledger/` | `~/.config/hard-decision/`, `~/.cache/hard-decision/` | Same rule: used until a new folder exists |
+| `DECISION_LEDGER_TOKEN` | `HARD_DECISION_TOKEN` | Still read when the new one is not set |
+| `<!-- decision-ledger:start -->` block in `AGENTS.md` / `CLAUDE.md` | `<!-- hard-decision:start -->` | Replaced by `write-context`, not duplicated |
+| github.com/RaitonGG/decision-ledger | github.com/RaitonGG/hard-decision | GitHub redirects the old address |
+
+The `DL_*` settings variables, the `dlt_` token prefix and the v1 file name `.decision-ledger.sqlite3` keep their names. To move to the new names fully, run `hard-decision setup` (or `connect`) again in each folder.
 
 ## Upgrading from the v1 prototype
 
@@ -427,13 +463,13 @@ On a self-hosted server, the first administrator becomes the owner of the migrat
 To copy a v1 file into a central ledger without changing the file:
 
 ```bash
-decision-ledger --project shop migrate-legacy /path/to/.decision-ledger.sqlite3
+hard-decision --project shop migrate-legacy /path/to/.decision-ledger.sqlite3
 ```
 
 ## Architecture
 
 ```
-decision_ledger/
+hard_decision/
   db.py           SQLite schema v2, migrations, v1 upgrade, backup/restore
   core.py         Rules: permissions, tenant scoping, review/approval, context rendering
   importers.py    Transcript parsers, pattern-based detection, source verification
@@ -557,7 +593,7 @@ DL_REAL_CODEX=1 python -m pytest -q tests/test_real_integrations.py   # also run
 Results on 2026-12-19, macOS (Apple silicon), Python 3.13:
 
 - **Automated tests:** `python -m pytest -q` gives **127 passed, 2 skipped**. The skipped tests are the opt-in Codex checks.
-- **Team-server connection and capture:** `decision-ledger connect` was run against a local hosted-edition server, followed by the `SessionStart` and `SessionEnd` hook commands with a fixture transcript. The approved decisions were returned, two suggestions arrived on the server with the Stripe key and email address redacted, and the Connect section showed the computer as connected. This used hook input fed by hand; **it has not yet been run from a real Claude Code or Codex session against a team server.**
+- **Team-server connection and capture:** `hard-decision connect` was run against a local hosted-edition server, followed by the `SessionStart` and `SessionEnd` hook commands with a fixture transcript. The approved decisions were returned, two suggestions arrived on the server with the Stripe key and email address redacted, and the Connect section showed the computer as connected. This used hook input fed by hand; **it has not yet been run from a real Claude Code or Codex session against a team server.**
 - **Suggestions from sessions, real CLIs:** with Claude Code 2.1.353, a `claude -p` session's `SessionEnd` hook started the worker and the sentence "We decided to use PostgreSQL 16…" appeared as a suggestion. With Codex 0.179.0-alpha.5, `codex exec`'s `SessionEnd` hook did the same from the real Codex session file (the model call itself was refused by an account usage limit, which does not affect the hook). The `PreCompact` path uses the same code and documented input but was not run end to end.
 - **Claude Code 2.1.353, real CLI:**
   - The `SessionStart` hook ran for `startup` and `resume`.
@@ -597,13 +633,13 @@ Results on 2026-12-19, macOS (Apple silicon), Python 3.13:
 
 Copyright (C) 2026 RaitonGG and contributors.
 
-Decision Ledger is free software: you can redistribute it and/or modify it under the terms of the [GNU Affero General Public License version 3](LICENSE) as published by the Free Software Foundation. It is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the license for details.
+Hard Decision is free software: you can redistribute it and/or modify it under the terms of the [GNU Affero General Public License version 3](LICENSE) as published by the Free Software Foundation. It is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the license for details.
 
 In plain words (the license text is what counts):
 
 - **Free to use** for anyone, for any purpose, including inside a company.
-- **Changes stay open.** If you distribute Decision Ledger or a changed version, or let people use a changed version over a network (for example as a hosted service), you must offer them the complete source of your version under AGPL-3.0. Every page links to the source; set `DL_SOURCE_URL` to your own copy if you change the code.
-- **Commercial license.** If your company wants to build Decision Ledger into a closed-source product or service, or can't accept the AGPL terms, buy a commercial license. See [COMMERCIAL-LICENSE.md](COMMERCIAL-LICENSE.md).
+- **Changes stay open.** If you distribute Hard Decision or a changed version, or let people use a changed version over a network (for example as a hosted service), you must offer them the complete source of your version under AGPL-3.0. Every page links to the source; set `DL_SOURCE_URL` to your own copy if you change the code.
+- **Commercial license.** If your company wants to build Hard Decision into a closed-source product or service, or can't accept the AGPL terms, buy a commercial license. See [COMMERCIAL-LICENSE.md](COMMERCIAL-LICENSE.md).
 
 Contributions are accepted under the [Contributor License Agreement](CLA.md), so the project can keep offering both licenses. See [CONTRIBUTING.md](CONTRIBUTING.md).
 

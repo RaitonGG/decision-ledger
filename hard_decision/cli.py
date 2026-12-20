@@ -134,14 +134,14 @@ def cmd_export(args):
 
 def cmd_context(args):
     text, status = integrations.load_context_text(args.cwd or os.getcwd())
-    print(text if text is not None else "This directory is not linked to a Decision Ledger project (no .decision-ledger.json).")
+    print(text if text is not None else "This directory is not linked to a Hard Decision project (no .hard-decision.json).")
     print(f"\n[{len(text or '')} characters; status: {status}]", file=sys.stderr)
 
 
 def cmd_write_context(args):
     text, status = integrations.load_context_text(os.getcwd(), limit=args.limit)
     if text is None:
-        sys.exit("Link this directory to a project first: decision-ledger link PROJECT")
+        sys.exit("Link this directory to a project first: hard-decision link PROJECT")
     path = integrations.write_managed_block(args.file, text)
     print(f"Wrote approved decisions to {path} ({status.get('count', 0)} decisions). Run this again after approving changes.")
 
@@ -170,7 +170,7 @@ def cmd_import(args):
     print(f"Scanned {r['messages']} messages ({r['kind']}); {len(r['created'])} suggestion(s) added for review"
           + (f", {r['duplicates_skipped']} duplicate(s) skipped" if r["duplicates_skipped"] else "")
           + (f"; redacted: {', '.join(r['redacted'])}" if r["redacted"] else "") + ".")
-    print("Suggestions are not used by agents until a person approves them: decision-ledger list --status suggested")
+    print("Suggestions are not used by agents until a person approves them: hard-decision list --status suggested")
 
 
 def cmd_transcripts(args):
@@ -192,7 +192,7 @@ def cmd_install(args):
     root = args.root or os.getcwd()
     if not integrations.find_link(root):
         if not args.project:
-            sys.exit("Pass --project NAME (or run `decision-ledger link NAME` first).")
+            sys.exit("Pass --project NAME (or run `hard-decision link NAME` first).")
         db = None
         if not args.server and os.path.abspath(args.db) != os.path.abspath(config.default_db_path()):
             db = os.path.abspath(args.db)
@@ -209,7 +209,7 @@ def cmd_install(args):
 
 def cmd_uninstall(args):
     path = integrations.uninstall(args.agent, args.root or os.getcwd(), args.scope)
-    print(f"Removed Decision Ledger hook from {path} (if present).")
+    print(f"Removed Hard Decision hook from {path} (if present).")
 
 
 def cmd_hook(args):
@@ -273,7 +273,7 @@ def cmd_setup(args):
     if args.no_capture:
         print("  - Suggestions from your sessions are off. Turn them on in the project settings.")
     else:
-        print("  - When a session ends (or is compacted), Decision Ledger reads that conversation on this computer")
+        print("  - When a session ends (or is compacted), Hard Decision reads that conversation on this computer")
         print("    and adds sentences that look like decisions as SUGGESTIONS. Nothing is sent anywhere.")
         print("    Suggestions reach the agent only after you approve them. Turn this off in the project settings,")
         print("    or run setup again with --no-capture.")
@@ -282,7 +282,7 @@ def cmd_setup(args):
     if "codex" in agents:
         print("  - Codex asks you to trust new hooks in /hooks before they run.")
     print()
-    print("Review suggestions and approve decisions in the app:  decision-ledger serve --open")
+    print("Review suggestions and approve decisions in the app:  hard-decision serve --open")
 
 
 def _pick_agents(choice: str | None) -> list[str]:
@@ -306,7 +306,7 @@ def cmd_connect(args):
     if not slug:
         sys.exit("That address has no project in it. Copy the command from the project's Connect page, or add --project NAME.")
     slug = core.slugify(slug)
-    token = (args.token or os.environ.get("DECISION_LEDGER_TOKEN") or getpass.getpass("Paste the connection token: ")).strip()
+    token = (args.token or integrations.env_token() or getpass.getpass("Paste the connection token: ")).strip()
     if not token:
         sys.exit("No token given. Create one on the project's Connect page.")
     try:
@@ -404,7 +404,7 @@ def cmd_create_admin(args):
 
 
 def cmd_login(args):
-    token = args.token or os.environ.get("DECISION_LEDGER_TOKEN") or getpass.getpass("API token: ")
+    token = args.token or integrations.env_token() or getpass.getpass("API token: ")
     path = integrations.save_token(args.server, token.strip())
     print(f"Saved token for {args.server} in {path} (permissions 600).")
 
@@ -412,11 +412,11 @@ def cmd_login(args):
 def cmd_sync(args):
     link = integrations.find_link(os.getcwd())
     if not link or not link[1].get("server"):
-        sys.exit("This directory is not linked to a server project (decision-ledger link PROJECT --server URL).")
+        sys.exit("This directory is not linked to a server project (hard-decision link PROJECT --server URL).")
     server, slug = link[1]["server"], link[1]["project"]
     token = integrations._token_for(server, slug)
     if not token:
-        sys.exit("No token; run decision-ledger connect with the address on the project's Connect page")
+        sys.exit("No token; run hard-decision connect with the address on the project's Connect page")
     if args.direction == "pull":
         payload = integrations.fetch_remote_payload(server, slug, token)
         print(f"Fetched {len(payload['decisions'])} approved decisions; cached for offline sessions.")
@@ -439,11 +439,11 @@ def cmd_sync(args):
 
 def cmd_doctor(args):
     cfg = config.load()
-    print(f"Decision Ledger {__version__}; Python {sys.version.split()[0]}")
+    print(f"Hard Decision {__version__}; Python {sys.version.split()[0]}")
     link = integrations.find_link(os.getcwd())
     if link and link[1].get("server"):
         has = integrations._token_for(link[1]["server"], link[1].get("project"))
-        print(f"Team server: {link[1]['server']}; token saved on this computer: {'yes' if has else 'NO (run decision-ledger connect again)'}")
+        print(f"Team server: {link[1]['server']}; token saved on this computer: {'yes' if has else 'NO (run hard-decision connect again)'}")
     else:
         print(f"Edition: {cfg.edition}; database: {args.db} ({'exists' if os.path.exists(args.db) else 'missing'})")
     for p in cfg.validate():
@@ -452,7 +452,7 @@ def cmd_doctor(args):
     root = str(link[0]) if link else os.getcwd()
     for agent, paths in (("claude", [integrations.claude_settings_path(root, s) for s in ("local", "project", "user")]),
                          ("codex", [integrations.codex_hooks_path(root, s) for s in ("project", "user")])):
-        hits = [str(p) for p in paths if p.is_file() and "decision_ledger hook" in p.read_text()]
+        hits = [str(p) for p in paths if p.is_file() and "hard_decision hook" in p.read_text()]
         print(f"{agent} hook:", ", ".join(hits) if hits else "not installed")
     runs = integrations.last_hook_runs(5)
     print("Recent hook runs:" if runs else "No hook runs recorded yet.")
@@ -462,7 +462,7 @@ def cmd_doctor(args):
 
 
 def build_parser(default_db: str) -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser(prog="decision-ledger", description="Human-reviewed decisions for Claude Code and Codex projects.")
+    ap = argparse.ArgumentParser(prog="hard-decision", description="Human-reviewed decisions for Claude Code and Codex projects.")
     ap.add_argument("--version", action="version", version=__version__)
     ap.add_argument("--db", default=default_db, help=f"ledger database (default {default_db})")
     ap.add_argument("--project", help="project slug or name (default: linked project or current folder name)")
@@ -519,7 +519,7 @@ def build_parser(default_db: str) -> argparse.ArgumentParser:
     s.add_argument("--root"); s.set_defaults(fn=cmd_setup)
     s = sub.add_parser("connect", help="team server: connect this folder in one step (token, link, agent hooks)")
     s.add_argument("url", help="the project address shown on its Connect page, e.g. https://ledger.example.com/p/my-project")
-    s.add_argument("--token", help="connection token (default: asked for, or DECISION_LEDGER_TOKEN)")
+    s.add_argument("--token", help="connection token (default: asked for, or HARD_DECISION_TOKEN)")
     s.add_argument("--agent", choices=["claude", "codex", "all"], help="default: every agent found on this computer")
     s.add_argument("--no-capture", action="store_true", help="never send suggestions from this folder's sessions")
     s.add_argument("--root"); s.set_defaults(fn=cmd_connect)

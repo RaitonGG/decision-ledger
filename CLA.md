@@ -1,8 +1,8 @@
-# Decision Ledger Contributor License Agreement
+# Hard Decision Contributor License Agreement
 
 > This agreement is a draft and has not been reviewed by a lawyer. Until it has been, the maintainer may ask contributors to agree to an updated version.
 
-This agreement is between you ("You") and the maintainer of Decision Ledger, the GitHub account RaitonGG ("the Maintainer"). It applies to every contribution You submit to the Decision Ledger project, whether code, documentation or other material ("Contribution").
+This agreement is between you ("You") and the maintainer of Hard Decision, the GitHub account RaitonGG ("the Maintainer"). It applies to every contribution You submit to the Hard Decision project, whether code, documentation or other material ("Contribution").
 
 ## 1. You keep your copyright
 
@@ -16,11 +16,11 @@ This includes the right to license your Contribution under the GNU Affero Genera
 
 ## 3. Patent license
 
-You grant the Maintainer, and anyone who receives software from the Maintainer, a perpetual, worldwide, non-exclusive, royalty-free, irrevocable patent license to make, have made, use, sell, offer to sell, import and otherwise transfer your Contribution, for any patent claims You can license that your Contribution, alone or combined with Decision Ledger, would infringe.
+You grant the Maintainer, and anyone who receives software from the Maintainer, a perpetual, worldwide, non-exclusive, royalty-free, irrevocable patent license to make, have made, use, sell, offer to sell, import and otherwise transfer your Contribution, for any patent claims You can license that your Contribution, alone or combined with Hard Decision, would infringe.
 
 ## 4. The project stays open source
 
-The Maintainer agrees that any Contribution that is accepted will also stay available under the GNU AGPL-3.0, or a later version of it, for as long as Decision Ledger is distributed.
+The Maintainer agrees that any Contribution that is accepted will also stay available under the GNU AGPL-3.0, or a later version of it, for as long as Hard Decision is distributed.
 
 ## 5. Your promises
 
@@ -38,4 +38,4 @@ Apart from section 5, You provide your Contribution "as is", without warranties 
 
 Add this line to the description of each pull request:
 
-> I have read the CLA in CLA.md and I agree to its terms for this and all my future contributions to Decision Ledger.
+> I have read the CLA in CLA.md and I agree to its terms for this and all my future contributions to Hard Decision.

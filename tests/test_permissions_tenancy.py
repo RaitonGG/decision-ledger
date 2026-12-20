@@ -2,7 +2,7 @@
 import pytest
 
 from conftest import make_user
-from decision_ledger import auth, core
+from hard_decision import auth, core
 
 
 def dec(db, actor, project, text="A decision"):

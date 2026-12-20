@@ -32,14 +32,25 @@ from pathlib import Path
 from . import core
 from .db import connect
 
-LINK_FILE = ".decision-ledger.json"
-MARK_START = "<!-- decision-ledger:start (generated; edit decisions in Decision Ledger, not here) -->"
-MARK_END = "<!-- decision-ledger:end -->"
+LINK_FILE = ".hard-decision.json"
+LEGACY_LINK_FILE = ".decision-ledger.json"  # written before the project was renamed; still read
+MARK_START = "<!-- hard-decision:start (generated; edit decisions in Hard Decision, not here) -->"
+MARK_END = "<!-- hard-decision:end -->"
+LEGACY_MARKS = ("<!-- decision-ledger:start", "<!-- decision-ledger:end -->")
+
+
+def app_dir(base: str | Path) -> Path:
+    """base/hard-decision, or base/decision-ledger when only that one exists (from before the rename)."""
+    new, old = Path(base) / "hard-decision", Path(base) / "decision-ledger"
+    return old if old.is_dir() and not new.exists() else new
+
+
+def config_dir() -> Path:
+    return app_dir(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
 
 
 def cache_dir() -> Path:
-    base = os.environ.get("XDG_CACHE_HOME") or os.path.join(Path.home(), ".cache")
-    p = Path(base) / "decision-ledger"
+    p = app_dir(os.environ.get("XDG_CACHE_HOME") or os.path.join(Path.home(), ".cache"))
     p.mkdir(parents=True, exist_ok=True, mode=0o700)
     return p
 
@@ -47,12 +58,13 @@ def cache_dir() -> Path:
 def find_link(start: str) -> tuple[Path, dict] | None:
     p = Path(start).resolve()
     for d in [p, *p.parents]:
-        f = d / LINK_FILE
-        if f.is_file():
-            try:
-                return d, json.loads(f.read_text())
-            except ValueError:
-                return None
+        for name in (LINK_FILE, LEGACY_LINK_FILE):
+            f = d / name
+            if f.is_file():
+                try:
+                    return d, json.loads(f.read_text())
+                except ValueError:
+                    return None
     return None
 
 
@@ -67,6 +79,7 @@ def write_link(root: str, project_slug: str, *, server: str | None = None, db: s
         data["db"] = db
     f = Path(root) / LINK_FILE
     f.write_text(json.dumps(data, indent=2) + "\n")
+    (Path(root) / LEGACY_LINK_FILE).unlink(missing_ok=True)  # replaced by the file just written
     return f
 
 
@@ -104,12 +117,12 @@ def load_context_text(cwd: str, *, cfg=None, limit: int = core.CONTEXT_CHAR_LIMI
     root, link = found
     slug = link.get("project")
     if not slug:
-        return f"Decision Ledger: {root / LINK_FILE} has no project name; no decisions were loaded.", {"status": "bad-link"}
+        return f"Hard Decision: {root / LINK_FILE} has no project name; no decisions were loaded.", {"status": "bad-link"}
     if link.get("server"):
         return _remote_context(link["server"], slug, limit)
     db_path = _link_db_path(root, link, cfg)
     if not os.path.exists(db_path):
-        return (f"Decision Ledger: the ledger database {db_path} does not exist, so no approved decisions were loaded.",
+        return (f"Hard Decision: the ledger database {db_path} does not exist, so no approved decisions were loaded.",
                 {"status": "no-db"})
     db = connect(db_path)
     try:
@@ -117,26 +130,31 @@ def load_context_text(cwd: str, *, cfg=None, limit: int = core.CONTEXT_CHAR_LIMI
         if actor is None:
             org = db.execute("SELECT id FROM orgs WHERE slug=?", (link["org"],)).fetchone()
             if not org:
-                return f"Decision Ledger: organization {link['org']} not found.", {"status": "not-found"}
+                return f"Hard Decision: organization {link['org']} not found.", {"status": "not-found"}
             p = db.execute("SELECT * FROM projects WHERE org_id=? AND slug=?", (org["id"], slug)).fetchone()
         else:
             p = db.execute("SELECT * FROM projects WHERE org_id=? AND slug=?", (actor.org_id, slug)).fetchone()
         if not p:
-            return f"Decision Ledger: project \"{slug}\" was not found in {db_path}; no decisions were loaded.", {"status": "not-found"}
+            return f"Hard Decision: project \"{slug}\" was not found in {db_path}; no decisions were loaded.", {"status": "not-found"}
         owner = db.execute("SELECT user_id FROM memberships WHERE org_id=? AND role='owner' LIMIT 1", (p["org_id"],)).fetchone()
         reader = core.Actor(owner["user_id"], p["org_id"], "owner")
         payload = core.context_payload(db, reader, p)
     finally:
         db.close()
-    return core.render_context(payload, limit=limit, footer_cmd=f"decision-ledger export --project {slug}"), \
+    return core.render_context(payload, limit=limit, footer_cmd=f"hard-decision export --project {slug}"), \
         {"status": "ok", "count": len(payload["decisions"]), "source": "local"}
+
+
+def env_token() -> str | None:
+    return os.environ.get("HARD_DECISION_TOKEN") or os.environ.get("DECISION_LEDGER_TOKEN") or None
 
 
 def _token_for(server: str, slug: str | None = None) -> str | None:
     """A token saved for this project on this server, else one saved for the whole server."""
-    if os.environ.get("DECISION_LEDGER_TOKEN"):
-        return os.environ["DECISION_LEDGER_TOKEN"]
-    cred = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "decision-ledger" / "credentials.json"
+    env = env_token()
+    if env:
+        return env
+    cred = config_dir() / "credentials.json"
     if cred.is_file():
         try:
             data = json.loads(cred.read_text())
@@ -148,7 +166,7 @@ def _token_for(server: str, slug: str | None = None) -> str | None:
 
 
 def save_token(server: str, token: str, slug: str | None = None) -> Path:
-    d = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "decision-ledger"
+    d = config_dir()
     d.mkdir(parents=True, exist_ok=True, mode=0o700)
     f = d / "credentials.json"
     data = json.loads(f.read_text()) if f.is_file() else {}
@@ -179,8 +197,8 @@ def _remote_context(server: str, slug: str, limit: int) -> tuple[str, dict]:
     key = hashlib.sha256(f"{server}|{slug}".encode()).hexdigest()[:24]
     cache = cache_dir() / f"remote-{key}.json"
     if not token:
-        return (f"Decision Ledger: no API token for {server}; approved decisions were not loaded. "
-                "The user can run `decision-ledger connect` with the project address shown on its Connect page."), {"status": "no-token"}
+        return (f"Hard Decision: no API token for {server}; approved decisions were not loaded. "
+                "The user can run `hard-decision connect` with the project address shown on its Connect page."), {"status": "no-token"}
     try:
         payload = fetch_remote_payload(server, slug, token)
         cache.write_text(json.dumps(payload))
@@ -188,7 +206,7 @@ def _remote_context(server: str, slug: str, limit: int) -> tuple[str, dict]:
         note, status = "", {"status": "ok", "count": len(payload["decisions"]), "source": "server"}
     except (urllib.error.URLError, OSError, ValueError) as e:
         if not cache.is_file():
-            return (f"Decision Ledger: the server {server} could not be reached ({e.__class__.__name__}) and there is no "
+            return (f"Hard Decision: the server {server} could not be reached ({e.__class__.__name__}) and there is no "
                     "cached copy; approved decisions were not loaded."), {"status": "unreachable"}
         payload = json.loads(cache.read_text())
         age = time.strftime("%Y-%m-%d %H:%M", time.gmtime(cache.stat().st_mtime))
@@ -210,7 +228,7 @@ def run_hook(agent: str, stdin_text: str, *, cfg=None) -> str:
     try:
         text, status = load_context_text(cwd, cfg=cfg)
     except Exception as e:  # never break the agent session
-        text, status = (f"Decision Ledger: approved decisions could not be loaded ({e.__class__.__name__}).",
+        text, status = (f"Hard Decision: approved decisions could not be loaded ({e.__class__.__name__}).",
                         {"status": "error", "error": e.__class__.__name__})
     _log_hook(agent, source, cwd, {("via" if k == "source" else k): v for k, v in status.items()})
     if text is None:
@@ -259,7 +277,7 @@ def _capture_status(event: dict, cwd: str, cfg) -> dict:
                 return {"status": "no-transcript"}
             if not link.get("project") or not _token_for(link["server"], link.get("project")):
                 return {"status": "no-token"}
-            return {"status": "starting", "argv": [sys.executable, "-m", "decision_ledger", "capture-worker",
+            return {"status": "starting", "argv": [sys.executable, "-m", "hard_decision", "capture-worker",
                                                    "--slug", link["project"], "--server", link["server"],
                                                    "--transcript", os.path.abspath(transcript)]}
         if not transcript or not os.path.isfile(transcript):
@@ -276,7 +294,7 @@ def _capture_status(event: dict, cwd: str, cfg) -> dict:
             return {"status": "not-found"}
         if not p["auto_capture"] or p["archived_at"]:
             return {"status": "capture-off"}
-        argv = [sys.executable, "-m", "decision_ledger", "--db", db_path, "capture-worker",
+        argv = [sys.executable, "-m", "hard_decision", "--db", db_path, "capture-worker",
                 "--slug", p["slug"], "--org-slug", link.get("org") or "", "--transcript", os.path.abspath(transcript)]
         return {"status": "starting", "argv": argv}
     except Exception as e:
@@ -376,7 +394,7 @@ def hook_command(agent: str) -> str:
     pkg_parent = str(Path(__file__).resolve().parent.parent)
     importable = any(os.path.abspath(p) == pkg_parent for p in sys.path if p) and "site-packages" in pkg_parent
     py = sys.executable
-    base = f'"{py}" -m decision_ledger hook {agent}'
+    base = f'"{py}" -m hard_decision hook {agent}'
     return base if importable else f'PYTHONPATH="{pkg_parent}" {base}'
 
 
@@ -384,7 +402,7 @@ OUR_EVENTS = ("SessionStart", "SessionEnd", "PreCompact")
 
 
 def _is_ours(group: dict) -> bool:
-    return any(re.search(r"decision_ledger (hook|capture)\b", h.get("command") or "") for h in group.get("hooks", []))
+    return any(re.search(r"(hard_decision|decision_ledger) (hook|capture)\b", h.get("command") or "") for h in group.get("hooks", []))
 
 
 def _merge_session_start(config: dict, agent: str) -> dict:
@@ -459,8 +477,10 @@ def write_managed_block(path: str, text: str) -> Path:
     p = Path(path)
     body = f"{MARK_START}\n## Approved project decisions\n\n{text.strip()}\n{MARK_END}\n"
     old = p.read_text() if p.is_file() else ""
-    if MARK_START.split(" (")[0] in old:
-        new = re.sub(re.escape(MARK_START.split(" (")[0]) + r".*?" + re.escape(MARK_END) + r"\n?", lambda m: body, old, flags=re.S)
+    for start, end in ((MARK_START.split(" (")[0], MARK_END), LEGACY_MARKS):
+        if start in old:
+            new = re.sub(re.escape(start) + r".*?" + re.escape(end) + r"\n?", lambda m: body, old, count=1, flags=re.S)
+            break
     else:
         new = (old.rstrip() + "\n\n" if old.strip() else "") + body
     p.write_text(new)

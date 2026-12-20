@@ -34,7 +34,7 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: pypi
-      url: https://pypi.org/p/harddecision
+      url: https://pypi.org/p/hard-decision
     permissions:
       id-token: write
     steps:

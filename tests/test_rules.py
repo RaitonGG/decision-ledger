@@ -1,7 +1,7 @@
 """Approval and injection rules: only approved, current, unarchived decisions reach agents."""
 import pytest
 
-from decision_ledger import core
+from hard_decision import core
 
 
 def ids_in_context(db, project):
@@ -123,10 +123,10 @@ def test_render_context_is_factual_and_within_hook_limit(db, local):
     for i in range(80):
         d = add(db, a, p, f"Decision number {i}: " + "x" * 180)
         core.review_decision(db, a, d, True)
-    text = core.render_context(core.context_payload(db, a, p), footer_cmd="decision-ledger export --project demo")
+    text = core.render_context(core.context_payload(db, a, p), footer_cmd="hard-decision export --project demo")
     assert len(text) <= core.CONTEXT_CHAR_LIMIT < 10000
     assert "more approved decision(s) were left out" in text
-    assert "decision-ledger export --project demo" in text
+    assert "hard-decision export --project demo" in text
     assert "approved by a person" in text
 
 

@@ -7,8 +7,8 @@ from types import SimpleNamespace
 import pytest
 
 from conftest import FIXTURES
-from decision_ledger import ai, config, core, importers
-from decision_ledger.redact import redact
+from hard_decision import ai, config, core, importers
+from hard_decision.redact import redact
 
 
 def test_parse_claude_code_keeps_only_real_conversation_messages():
@@ -209,7 +209,7 @@ def test_find_local_transcripts(tmp_path, monkeypatch):
 
 
 def test_filters_drop_vague_questions_complaints_and_keep_real_decisions():
-    from decision_ledger.importers import reject_reason
+    from hard_decision.importers import reject_reason
     noise = ["Actually, just do not delete.", "Don't ask me anything.", "there should not even be an option anywhere.",
              "But don't push that part, right?", "No, keep it.", "Don't do that again.",
              "I never even asked you to copy the login, only the connections to the AI platforms.",

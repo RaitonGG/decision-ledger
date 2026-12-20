@@ -220,7 +220,7 @@ def schema_version(db: sqlite3.Connection) -> int:
 def migrate_db(db: sqlite3.Connection, path: str, legacy_project: str | None = None) -> None:
     version = schema_version(db)
     if version > SCHEMA_VERSION:
-        raise RuntimeError(f"Database schema {version} is newer than this program ({SCHEMA_VERSION}); upgrade Decision Ledger.")
+        raise RuntimeError(f"Database schema {version} is newer than this program ({SCHEMA_VERSION}); upgrade Hard Decision.")
     if version == SCHEMA_VERSION:
         return
     if version == 0 and is_legacy_v1(db):
@@ -308,7 +308,7 @@ def import_legacy_file(db: sqlite3.Connection, legacy_path: str, org_id: int, pr
     src = sqlite3.connect(f"file:{legacy_path}?mode=ro", uri=True)
     try:
         if not is_legacy_v1(src):
-            raise LegacyDatabase(f"{legacy_path} is not a v1 Decision Ledger database")
+            raise LegacyDatabase(f"{legacy_path} is not a v1 Hard Decision database")
         rows = src.execute("SELECT id, decision, source, status FROM decisions ORDER BY id").fetchall()
     finally:
         src.close()
@@ -404,7 +404,7 @@ def verify_backup(path: str) -> dict:
     if ver > SCHEMA_VERSION:
         raise RuntimeError(f"backup schema {ver} is newer than this program supports")
     if ver == 0 and not legacy:
-        raise RuntimeError("file is not a Decision Ledger database")
+        raise RuntimeError("file is not a Hard Decision database")
     return {"schema_version": ver, "legacy_v1": legacy, "decisions": n}
 
 

@@ -71,7 +71,7 @@ def extract_candidates(messages, *, model: str | None = None, include_assistant:
         try:
             import anthropic
         except ImportError as e:  # pragma: no cover - depends on optional install
-            raise RuntimeError("AI processing needs the 'anthropic' package: pip install 'decision-ledger[ai]'") from e
+            raise RuntimeError("AI processing needs the 'anthropic' package: pip install 'hard-decision[ai]'") from e
         client = anthropic.Anthropic()
     response = client.messages.create(
         model=model or "claude-opus-5-5",

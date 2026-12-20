@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pytest
 
-from decision_ledger import cli, integrations
+from hard_decision import cli, integrations
 
 pytestmark = pytest.mark.integration
 
@@ -61,7 +61,7 @@ def ledger_project(tmp_path, monkeypatch):
     run("approve", "1")
     monkeypatch.chdir(proj)
     run("link", "real-check")
-    assert json.loads((proj / ".decision-ledger.json").read_text())["db"] == dbp
+    assert json.loads((proj / ".hard-decision.json").read_text())["db"] == dbp
     return proj, dbp
 
 
@@ -90,7 +90,7 @@ def test_claude_code_sessionstart_hook_injects_only_approved(ledger_project, tmp
     assert "hook_additional_context" in text, "no hook_additional_context entry in the transcript"
     assert "HERON-5521" in text, "approved decision not injected"
     assert "OSPREY-0001" not in text, "pending decision must not be injected"
-    log = (Path(os.environ["XDG_CACHE_HOME"]) / "decision-ledger" / "hook-log.jsonl").read_text()
+    log = (Path(os.environ["XDG_CACHE_HOME"]) / "hard-decision" / "hook-log.jsonl").read_text()
     runs = [json.loads(l) for l in log.strip().splitlines()]
     start = [r for r in runs if r["source"] == "startup"]
     assert start and start[-1]["agent"] == "claude" and start[-1]["status"] == "ok" and start[-1]["count"] == 1
@@ -123,7 +123,7 @@ def test_claude_code_session_end_adds_suggestions_when_capture_is_on(ledger_proj
         if rows:
             break
         time.sleep(0.5)
-    log = (Path(os.environ["XDG_CACHE_HOME"]) / "decision-ledger" / "hook-log.jsonl").read_text()
+    log = (Path(os.environ["XDG_CACHE_HOME"]) / "hard-decision" / "hook-log.jsonl").read_text()
     assert rows, f"no suggestion from Claude Code {_version(claude)}; hook log:\n{log[-2000:]}"
     assert rows[0][1] == "suggested" and rows[0][2] == "import_heuristic"
     src = con.execute("SELECT kind, verification, label FROM decision_sources ORDER BY id DESC LIMIT 1").fetchone()

@@ -3,10 +3,9 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-# The command and the app are "decision-ledger"; "decision-ledger" on PyPI belongs to an unrelated project.
-name = "harddecision"
+name = "hard-decision"
 version = "2.0.0"
-description = "Decision Ledger: human-approved project decisions, given to Claude Code and Codex at the start of every session"
+description = "Hard Decision: human-approved project decisions, given to Claude Code and Codex at the start of every session"
 readme = {file = "PYPI.md", content-type = "text/markdown"}
 requires-python = ">=3.10"
 license = "AGPL-3.0-only"
@@ -28,11 +27,11 @@ classifiers = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/RaitonGG/decision-ledger"
-Documentation = "https://github.com/RaitonGG/decision-ledger#readme"
-Source = "https://github.com/RaitonGG/decision-ledger"
-Issues = "https://github.com/RaitonGG/decision-ledger/issues"
-"Commercial license" = "https://github.com/RaitonGG/decision-ledger/blob/main/COMMERCIAL-LICENSE.md"
+Homepage = "https://github.com/RaitonGG/hard-decision"
+Documentation = "https://github.com/RaitonGG/hard-decision#readme"
+Source = "https://github.com/RaitonGG/hard-decision"
+Issues = "https://github.com/RaitonGG/hard-decision/issues"
+"Commercial license" = "https://github.com/RaitonGG/hard-decision/blob/main/COMMERCIAL-LICENSE.md"
 
 [project.optional-dependencies]
 server = ["waitress>=3.0"]
@@ -40,13 +39,15 @@ ai = ["anthropic>=0.40"]
 dev = ["pytest>=8", "playwright>=1.45", "waitress>=3.0"]
 
 [project.scripts]
-decision-ledger = "decision_ledger.cli:main"
+hard-decision = "hard_decision.cli:main"
+# The name before the rename, so hooks and scripts set up with it keep working.
+decision-ledger = "hard_decision.cli:main"
 
 [tool.setuptools.packages.find]
-include = ["decision_ledger*"]
+include = ["hard_decision*", "decision_ledger"]
 
 [tool.setuptools.package-data]
-"decision_ledger.web" = ["static/*"]
+"hard_decision.web" = ["static/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

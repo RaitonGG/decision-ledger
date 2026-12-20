@@ -183,16 +183,16 @@ class App:
         if self.cfg.edition != "local":
             raise HTTPError(404)
         if not hmac.compare_digest(req.query.get("token", ""), self.local_login_token or ""):
-            raise HTTPError(403, "This sign-in link is not valid. Use the link printed by `decision-ledger serve`.")
+            raise HTTPError(403, "This sign-in link is not valid. Use the link printed by `hard-decision serve`.")
         actor = core.ensure_local(self.db)
         return self.start_session(req, actor.user_id)
 
     @route("GET", "/local-help", public=True)
     def local_help(self, req):
-        body = '<div class="narrow">' + ui.page_header("Open Decision Ledger from your terminal")
+        body = '<div class="narrow">' + ui.page_header("Open Hard Decision from your terminal")
         body += ('<div class="card stack"><p>This copy runs on your computer for you alone, so there is no password. '
                  'Start it from a terminal and it opens here already signed in:</p>'
-                 + ui.command("decision-ledger serve --open") +
+                 + ui.command("hard-decision serve --open") +
                  '<p class="muted">If it is already running, use the private link it printed when it started.</p></div></div>')
         return self.render(req, "Sign in", body)
 
@@ -212,7 +212,7 @@ class App:
 {ui.field("email", "Email", type="email", required=True, autocomplete="username")}
 {ui.field("password", "Password", type="password", required=True, autocomplete="current-password")}
 <button class="btn primary" type="submit">Sign in</button></form>{signup}
-<p class="quiet"><a href="/about">What is Decision Ledger?</a></p></div>"""
+<p class="quiet"><a href="/about">What is Hard Decision?</a></p></div>"""
         return self.render(req, "Sign in", body, 400 if error else 200)
 
     @route("POST", "/login", public=True)
@@ -244,7 +244,7 @@ class App:
         if not self.needs_setup():
             return redirect("/login")
         err = f'<div class="flash flash-error" role="alert">{h(error)}</div>' if error else ""
-        body = f"""<div class="narrow auth">{ui.page_header("Set up Decision Ledger", "Create the first administrator account. You can invite your team afterwards.")}{err}
+        body = f"""<div class="narrow auth">{ui.page_header("Set up Hard Decision", "Create the first administrator account. You can invite your team afterwards.")}{err}
 <form method="post" action="/setup" class="card stack"><input type="hidden" name="csrf" value="__PRECSRF__">
 {ui.field("setup_token", "Setup token", required=True, help="Printed in the server log at startup, or the value of DL_SETUP_TOKEN.")}
 {ui.field("name", "Your name", required=True, autocomplete="name")}
@@ -350,7 +350,7 @@ class App:
                 '<a class="btn primary big" href="/login">Sign in</a> <span class="muted">New here? Ask a teammate for an invitation link.</span>')
         body = f"""<section class="hero"><p class="eyebrow">For teams that build with Claude Code and Codex</p>
 <h1>Your coding agents forget what the team decided. This remembers it for them.</h1>
-<p class="lead">Decision Ledger notices the decisions you make while working with an agent, asks a person to approve them,
+<p class="lead">Hard Decision notices the decisions you make while working with an agent, asks a person to approve them,
 and gives the approved ones to every new session, on every teammate's computer.</p>
 <p class="hero-actions">{join}</p></section>
 <section class="how" aria-labelledby="how-h"><h2 id="how-h">How a team uses it</h2>
@@ -381,9 +381,9 @@ IE11” are sent here as suggestions. The rest of the conversation never leaves 
 
     @route("GET", "/about", public=True)
     def about(self, req):
-        body = ui.page_header("How Decision Ledger works")
+        body = ui.page_header("How Hard Decision works")
         body += """<div class="card prose">
-<p class="lead">Coding agents start every session with no memory of what you and your team already settled. Decision Ledger keeps
+<p class="lead">Coding agents start every session with no memory of what you and your team already settled. Hard Decision keeps
 those decisions, has a person approve each one, and hands the approved ones to every new session.</p>
 <ol class="longsteps">
 <li><strong>Connect.</strong> One command in a code folder links it to a project and adds the session hooks that Claude Code and
@@ -398,7 +398,7 @@ decisions to the agent's context. You can also export them to <code>AGENTS.md</c
 </ol>
 <p>Each decision keeps a reference to where it was made and an excerpt. Sources from files that are still on the same computer can be
 re-checked; typed references and excerpts sent from another computer are marked as unverified.</p>
-<p>An agent can still ignore or misread a decision. Decision Ledger makes the decisions available; it cannot make an agent follow them.</p>
+<p>An agent can still ignore or misread a decision. Hard Decision makes the decisions available; it cannot make an agent follow them.</p>
 </div>"""
         return self.render(req, "How it works", body)
 
@@ -410,17 +410,17 @@ re-checked; typed references and excerpts sent from another computer are marked 
             aff = (f'<div class="card aff"><h2>Hosting option</h2><p>If you need a server, Hostinger offers VPS plans that can run the '
                    f'container. <a href="{h(self.cfg.hostinger_affiliate_url)}" rel="sponsored noopener" target="_blank">'
                    f'Hostinger VPS<span class="sr-only"> (opens in a new tab)</span></a></p>'
-                   f'<p class="disclosure"><strong>Disclosure:</strong> {h(disclosure)} Decision Ledger is not affiliated with or '
+                   f'<p class="disclosure"><strong>Disclosure:</strong> {h(disclosure)} Hard Decision is not affiliated with or '
                    f'endorsed by Hostinger. Any VPS that runs Docker works.</p></div>')
-        body = ui.page_header("Self-hosting", "Run your own Decision Ledger. No subscription is needed.")
+        body = ui.page_header("Self-hosting", "Run your own Hard Decision. No subscription is needed.")
         body += """<div class="card prose"><p>The self-hosted edition is the same program with accounts and team permissions, and no
 billing code path. It runs as one container with a SQLite database on a volume.</p>
-<pre><code>git clone &lt;your copy of this repository&gt; decision-ledger
-cd decision-ledger/deploy
+<pre><code>git clone &lt;your copy of this repository&gt; hard-decision
+cd hard-decision/deploy
 cp .env.example .env    # set DL_BASE_URL, DL_SETUP_TOKEN
 docker compose up -d
 docker compose logs app  # shows the setup token if you did not set one</code></pre>
-<p>Backups: <code>docker compose exec app decision-ledger backup</code>. See the README for updates, restore and TLS.</p></div>""" + aff
+<p>Backups: <code>docker compose exec app hard-decision backup</code>. See the README for updates, restore and TLS.</p></div>""" + aff
         return self.render(req, "Self-hosting", body)
 
     # ------------------------------------------------------------ projects
@@ -944,7 +944,7 @@ Limit {self.cfg.max_upload_mb} MB.</p></div>
 <li>API keys, tokens, passwords, private keys, card numbers and email addresses are redacted from suggestions and excerpts.</li>
 <li>Suggestions are not given to agents until a person approves them.</li>
 <li>Without the AI option, nothing leaves this server.</li></ul>
-<p>Prefer the command line for local files: <code>decision-ledger import FILE --project {h(p['slug'])}</code>. It also records the file path so the source can be re-checked later.</p></aside></div>"""
+<p>Prefer the command line for local files: <code>hard-decision import FILE --project {h(p['slug'])}</code>. It also records the file path so the source can be re-checked later.</p></aside></div>"""
         return self.render(req, "Import", body)
 
     @route("POST", "/p/(?P<slug>[a-z0-9\\-]+)/import")
@@ -969,7 +969,7 @@ Limit {self.cfg.max_upload_mb} MB.</p></div>
     # ------------------------------------------------------------ agents
     def _install_command(self) -> str:
         src = self.cfg.source_url
-        return f'pip install "git+{src}"' if src.startswith("https://") else "pip install decision-ledger"
+        return f'pipx install "git+{src}"' if src.startswith("https://") else "pipx install hard-decision"
 
     @route("GET", "/p/(?P<slug>[a-z0-9\\-]+)/agents")
     def agents_page(self, req, slug, new_token=""):
@@ -979,7 +979,7 @@ Limit {self.cfg.max_upload_mb} MB.</p></div>
         ps = h(p["slug"])
         csrf = req.state["csrf"]
         payload = core.context_payload(self.db, a, p)
-        text = core.render_context(payload, footer_cmd=f"decision-ledger export --project {p['slug']}")
+        text = core.render_context(payload, footer_cmd=f"hard-decision export --project {p['slug']}")
         base = self.cfg.base_url or f"{req.scheme}://{req.host}"
         can_manage = core.can(self.db, a, p, "manage")
         can_write = core.can(self.db, a, p, "create")
@@ -1013,13 +1013,13 @@ Limit {self.cfg.max_upload_mb} MB.</p></div>
             capture = ("on: finished sessions in linked folders add suggestions here" if capture_on else "off for this project")
             setup = ui.steps([
                 ("now", "Run this in the code folder you work on",
-                 ui.command(f'decision-ledger setup --name "{p["name"]}"') +
+                 ui.command(f'hard-decision setup --name "{p["name"]}"') +
                  '<p class="muted">It links the folder to this project, adds the hooks for every agent found on this computer, and '
                  'turns on suggestions from finished sessions. Add <code>--no-capture</code> to leave suggestions off.</p>'),
                 ("later", "Start a new Claude Code or Codex session there",
                  '<p class="muted">It begins with the approved decisions shown below. Claude Code may ask you once to review the new '
                  'hooks in <code>/hooks</code>; Codex asks you to trust them.</p>'),
-                ("later", "Not working?", ui.command("decision-ledger doctor") +
+                ("later", "Not working?", ui.command("hard-decision doctor") +
                  '<p class="muted">Shows the link, the installed hooks and the most recent hook runs.</p>')])
             setup += f'<p class="muted">Suggestions from finished sessions are {h(capture)}.</p>'
             title = "Connect a folder"
@@ -1039,7 +1039,7 @@ Limit {self.cfg.max_upload_mb} MB.</p></div>
                 ("done" if new_token else "now", "Install the command-line tool", ui.command(self._install_command()) +
                  '<p class="muted">Once per computer. Needs Python 3.10 or newer.</p>'),
                 ("done" if new_token else "now", "Create a token for this computer", tok),
-                ("now" if new_token else "later", "Run this in your code folder", ui.command(f"decision-ledger connect {base}/p/{p['slug']}") +
+                ("now" if new_token else "later", "Run this in your code folder", ui.command(f"hard-decision connect {base}/p/{p['slug']}") +
                  '<p class="muted">Paste the token when asked. The command links the folder to this project and adds the session hooks '
                  'for Claude Code and Codex.</p>'),
                 ("later", "Start a new agent session in that folder",
@@ -1078,7 +1078,7 @@ hooks), use one of these:</p>
 <p><a class="btn small" href="/p/{ps}/export.md" download>Download as Markdown</a>
 <a class="btn small" href="/p/{ps}/export.json" download>Download JSON</a></p>
 <ul><li>Write them into <code>AGENTS.md</code> (Codex) or <code>CLAUDE.md</code> (Claude Code) from a connected folder:
-<code>decision-ledger write-context AGENTS.md</code>. Run it again after approving changes.</li>
+<code>hard-decision write-context AGENTS.md</code>. Run it again after approving changes.</li>
 <li>Mid-session, paste the Markdown or ask the agent to read the exported file.</li></ul></details>"""
         return self.render(req, f"Connect · {p['name']}", body)
 
@@ -1251,7 +1251,7 @@ hooks), use one of these:</p>
         inv = ""
         if invite_link:
             inv = (f'<div class="flash flash-ok" role="status"><p>Invitation link (valid 7 days, shown once). Send it to the person yourself; '
-                   f'Decision Ledger does not send email.</p><p><code class="token" data-copy>{h(invite_link)}</code></p></div>')
+                   f'Hard Decision does not send email.</p><p><code class="token" data-copy>{h(invite_link)}</code></p></div>')
         body = ui.page_header(org["name"], f"Your role: {h(a.org_role)}") + inv
         body += f"""<section class="card" aria-labelledby="om-h"><h2 id="om-h">Members</h2><div class="tablewrap"><table>
 <thead><tr><th scope="col">Name</th><th scope="col">Email</th><th scope="col">Role</th></tr></thead><tbody>{''.join(rows)}</tbody></table></div>"""
@@ -1337,7 +1337,7 @@ hooks), use one of these:</p>
     def org_export(self, req):
         data = core.export_org(self.db, self.actor(req))
         resp = Response(json.dumps(data, indent=2, default=str), 200, "application/json")
-        resp.headers.append(("Content-Disposition", 'attachment; filename="decision-ledger-export.json"'))
+        resp.headers.append(("Content-Disposition", 'attachment; filename="hard-decision-export.json"'))
         return resp
 
     @route("GET", "/org/delete")
@@ -1396,7 +1396,7 @@ hooks), use one of these:</p>
                       + '<p class="muted">The price and currency are shown on the Stripe payment page before you pay.</p>')
         body = ui.page_header("Billing", f"{mode} Provider: Stripe", crumbs=[("/org", "Organization")]) + flash
         body += f"""<div class="card stack"><p>Plan: <strong>{h(org['plan'])}</strong> · Status: {h(org['subscription_status'] or 'none')}</p>{action}
-<p class="muted">Payments are handled by Stripe Checkout. Decision Ledger never sees card details.</p></div>"""
+<p class="muted">Payments are handled by Stripe Checkout. Hard Decision never sees card details.</p></div>"""
         return self.render(req, "Billing", body)
 
     @route("POST", "/org/billing/(?P<action>checkout|cancel|resume)")

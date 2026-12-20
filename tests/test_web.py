@@ -9,8 +9,8 @@ import urllib.request
 import pytest
 
 from conftest import FIXTURES
-from decision_ledger import billing, core
-from decision_ledger.db import connect
+from hard_decision import billing, core
+from hard_decision.db import connect
 
 
 class Client:
@@ -74,7 +74,7 @@ def test_security_headers_and_health(server):
 def test_setup_requires_token_and_runs_once(server):
     url, app = server(edition="selfhost")
     c = Client(url)
-    assert "Set up Decision Ledger" in c.get("/login")[1]  # redirected to setup
+    assert "Set up Hard Decision" in c.get("/login")[1]  # redirected to setup
     st, text, _ = c.post("/setup", {"setup_token": "wrong", "name": "x", "email": "x@x.test", "password": "correct horse battery", "org_name": "T"})
     assert st == 400 and "not correct" in text
     setup_admin(url, app)
@@ -290,7 +290,7 @@ def test_html_escaping(server):
 def test_every_page_links_to_source_code(server):
     url, _ = server(edition="selfhost")
     text = Client(url).get("/about")[1]
-    assert '<a href="https://github.com/RaitonGG/decision-ledger">Source code</a> (AGPL-3.0)' in text
+    assert '<a href="https://github.com/RaitonGG/hard-decision">Source code</a> (AGPL-3.0)' in text
     url2, _ = server(edition="selfhost", source_url="https://example.com/my-fork")
     assert 'href="https://example.com/my-fork"' in Client(url2).get("/about")[1]
     url3, _ = server(edition="selfhost", source_url="javascript:alert(1)")
@@ -300,7 +300,7 @@ def test_every_page_links_to_source_code(server):
 
 def test_busy_port_is_reported_or_skipped(monkeypatch):
     import socket
-    from decision_ledger.web import server as srv
+    from hard_decision.web import server as srv
     monkeypatch.delenv("DL_PORT", raising=False)
     monkeypatch.delenv("PORT", raising=False)
     with socket.socket() as s:
@@ -330,7 +330,7 @@ def test_capture_switch_in_project_settings_and_setup_command_on_agents_page(ser
     st, text, _ = c.get("/p/potato/settings")
     assert 'name="auto_capture" value="1" checked' in text
     st, text, _ = c.get("/p/potato/agents")
-    assert 'decision-ledger setup --name &quot;Potato&quot;' in text and "Suggestions from finished sessions are on" in text
+    assert 'hard-decision setup --name &quot;Potato&quot;' in text and "Suggestions from finished sessions are on" in text
 
 
 def test_bulk_approve_and_reject_selected_and_reject_all_shown(server):
@@ -375,7 +375,7 @@ def test_bulk_approve_and_reject_selected_and_reject_all_shown(server):
 def test_signed_out_visitor_sees_what_the_product_is(server):
     url, app = server(edition="hosted", allow_signup=True)
     c = Client(url)
-    assert "Set up Decision Ledger" in c.get("/")[1]  # before the first account exists, the front page is setup
+    assert "Set up Hard Decision" in c.get("/")[1]  # before the first account exists, the front page is setup
     setup_admin(url, app)
     st, text, _ = Client(url).get("/")
     assert st == 200 and "How a team uses it" in text and 'href="/signup"' in text and 'href="/login"' in text
@@ -406,7 +406,7 @@ def test_connect_page_creates_a_token_and_shows_the_computer_as_connected(server
     c = setup_admin(url, app)
     c.post("/projects/new", {"name": "Shop"})
     st, text, _ = c.get("/p/shop/agents")
-    assert "Nothing is connected yet" in text and f"decision-ledger connect {url}/p/shop" in text
+    assert "Nothing is connected yet" in text and f"hard-decision connect {url}/p/shop" in text
     assert "Turn on suggestions" in text  # the project was created without them
     st, text, _ = c.post("/p/shop/capture", {"on": "1"})
     assert "Suggestions from finished sessions are on." in text and "Turn off" in text

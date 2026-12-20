@@ -5,6 +5,7 @@ __pycache__/
 *.sqlite3
 *.sqlite3-*
 *.bak
+.hard-decision.json
 .decision-ledger.json
 deploy/.env
 .env

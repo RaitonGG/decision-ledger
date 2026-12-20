@@ -9,8 +9,8 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import pytest
 
 from conftest import ROOT, free_port
-from decision_ledger import core, integrations
-from decision_ledger.db import connect
+from hard_decision import core, integrations
+from hard_decision.db import connect
 
 
 @pytest.fixture
@@ -48,7 +48,7 @@ def test_hook_reports_problems_instead_of_failing(tmp_path, monkeypatch):
     integrations.write_link(str(tmp_path), "shop", db=str(tmp_path / "missing.sqlite3"))
     out = json.loads(integrations.run_hook("codex", json.dumps({"cwd": str(tmp_path)})))
     assert "does not exist" in out["hookSpecificOutput"]["additionalContext"]
-    (tmp_path / ".decision-ledger.json").write_text("{not json")
+    (tmp_path / ".hard-decision.json").write_text("{not json")
     assert integrations.run_hook("codex", json.dumps({"cwd": str(tmp_path)})) == ""
     monkeypatch.chdir(tmp_path.parent)
     assert integrations.run_hook("claude", "garbage") == ""  # unreadable input: falls back to cwd, not linked
@@ -74,7 +74,7 @@ def test_install_merges_and_is_idempotent(tmp_path):
     data = json.loads(settings.read_text())
     assert data["permissions"] == {"allow": ["Bash(ls)"]} and data["hooks"]["Stop"] == [{"hooks": [other]}]
     groups = data["hooks"]["SessionStart"]
-    ours = [g for g in groups if "decision_ledger hook claude" in g["hooks"][0]["command"]]
+    ours = [g for g in groups if "hard_decision hook claude" in g["hooks"][0]["command"]]
     assert len(groups) == 2 and len(ours) == 1 and "matcher" not in ours[0]  # all sources incl. compact
     assert (tmp_path / ".claude" / "settings.local.json.bak").is_file()
     integrations.uninstall("claude", str(tmp_path), "local")
@@ -86,7 +86,7 @@ def test_codex_install_sets_context_limit(tmp_path):
     path = integrations.install("codex", str(tmp_path), "project")
     assert path == tmp_path / ".codex" / "hooks.json"
     h = json.loads(path.read_text())["hooks"]["SessionStart"][0]["hooks"][0]
-    assert h["type"] == "command" and h["additionalContextLimit"] >= 2500 and "decision_ledger hook codex" in h["command"]
+    assert h["type"] == "command" and h["additionalContextLimit"] >= 2500 and "hard_decision hook codex" in h["command"]
 
 
 def test_user_scope_paths(tmp_path, monkeypatch):
@@ -99,11 +99,11 @@ def test_user_scope_paths(tmp_path, monkeypatch):
 def test_managed_block_replaces_only_its_section(tmp_path):
     f = tmp_path / "AGENTS.md"
     f.write_text("# Team rules\n\nBe nice.\n")
-    integrations.write_managed_block(str(f), "Decision Ledger: one")
-    integrations.write_managed_block(str(f), "Decision Ledger: two")
+    integrations.write_managed_block(str(f), "Hard Decision: one")
+    integrations.write_managed_block(str(f), "Hard Decision: two")
     text = f.read_text()
     assert text.startswith("# Team rules\n\nBe nice.") and "two" in text and "one" not in text
-    assert text.count("decision-ledger:start") == 1
+    assert text.count("hard-decision:start") == 1
 
 
 class FakeServer(BaseHTTPRequestHandler):
@@ -137,7 +137,7 @@ def test_remote_context_with_cache_fallback(tmp_path, monkeypatch):
     text, st = integrations.load_context_text(str(tmp_path))
     assert "no API token" in text and st["status"] == "no-token"
     integrations.save_token(url, "dlt_good")
-    cred = tmp_path / "config" / "decision-ledger" / "credentials.json"
+    cred = tmp_path / "config" / "hard-decision" / "credentials.json"
     assert oct(cred.stat().st_mode)[-3:] == "600"
     text, st = integrations.load_context_text(str(tmp_path))
     assert "use Go 1.24" in text and st["status"] == "ok"
@@ -150,7 +150,7 @@ def test_remote_context_with_cache_fallback(tmp_path, monkeypatch):
 
 def test_cli_context_and_write_context(linked):
     env = {**os.environ, "DL_DB": str(linked["dbp"])}
-    run = lambda *a: subprocess.run([sys.executable, "-m", "decision_ledger", *a], cwd=linked["repo"], env=env, capture_output=True,
+    run = lambda *a: subprocess.run([sys.executable, "-m", "hard_decision", *a], cwd=linked["repo"], env=env, capture_output=True,
                                     text=True, timeout=60)
     r = run("context")
     assert "Use PostgreSQL 16" in r.stdout and "MongoDB" not in r.stdout
@@ -162,5 +162,5 @@ def test_cli_context_and_write_context(linked):
 
 
 def test_package_runs_from_source(tmp_path):
-    r = subprocess.run([sys.executable, "-m", "decision_ledger", "--version"], cwd=ROOT, capture_output=True, text=True)
+    r = subprocess.run([sys.executable, "-m", "hard_decision", "--version"], cwd=ROOT, capture_output=True, text=True)
     assert r.stdout.strip() == "2.0.0"

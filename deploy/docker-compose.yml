@@ -1,4 +1,4 @@
-# Decision Ledger on your own server.
+# Hard Decision on your own server.
 #   cp deploy/.env.example deploy/.env   # then edit it
 #   docker compose -f deploy/docker-compose.yml up -d --build
 # With automatic HTTPS (Caddy) once DNS for DL_DOMAIN points at this server:
@@ -8,7 +8,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
-    image: decision-ledger:latest
+    image: hard-decision:latest
     env_file: .env
     environment:
       DL_DB: /data/ledger.sqlite3

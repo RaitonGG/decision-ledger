@@ -11,8 +11,8 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 FIXTURES = Path(__file__).parent / "fixtures"
 
-from decision_ledger import auth, config, core  # noqa: E402
-from decision_ledger.db import connect  # noqa: E402
+from hard_decision import auth, config, core  # noqa: E402
+from hard_decision.db import connect  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -21,7 +21,7 @@ def isolated_env(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
-    for var in ("DL_DB", "DL_EDITION", "DECISION_LEDGER_TOKEN", "DL_BILLING_PROVIDER", "DL_AI_ENABLED", "CLAUDE_PROJECT_DIR"):
+    for var in ("DL_DB", "DL_EDITION", "HARD_DECISION_TOKEN", "DL_BILLING_PROVIDER", "DL_AI_ENABLED", "CLAUDE_PROJECT_DIR"):
         monkeypatch.delenv(var, raising=False)
     yield
 
@@ -85,7 +85,7 @@ def server(tmp_path):
     from socketserver import ThreadingMixIn
     from wsgiref.simple_server import WSGIServer
 
-    from decision_ledger.web.app import App
+    from hard_decision.web.app import App
 
     class TServer(ThreadingMixIn, WSGIServer):
         daemon_threads = True

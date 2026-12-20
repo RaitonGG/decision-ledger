@@ -8,7 +8,7 @@ import sys
 import pytest
 
 from conftest import ROOT
-from decision_ledger import core, db as dbm
+from hard_decision import core, db as dbm
 
 V1 = ROOT / "legacy" / "ledger_v1.py"
 SHIM = ROOT / "ledger.py"
@@ -125,7 +125,7 @@ def test_restore_refuses_corrupt_or_foreign_files(tmp_path):
         dbm.verify_backup(str(bad))
     foreign = tmp_path / "foreign.sqlite3"
     sqlite3.connect(foreign).execute("CREATE TABLE t(x)")
-    with pytest.raises(RuntimeError, match="not a Decision Ledger"):
+    with pytest.raises(RuntimeError, match="not a Hard Decision"):
         dbm.verify_backup(str(foreign))
 
 
@@ -139,7 +139,7 @@ def test_restore_of_v1_backup_upgrades_it(v1_project, tmp_path):
 
 def test_cli_backup_and_restore(tmp_path):
     env = {**os.environ, "DL_DB": str(tmp_path / "l.sqlite3")}
-    run = lambda *a, **kw: subprocess.run([sys.executable, "-m", "decision_ledger", *a], cwd=ROOT, env=env, capture_output=True,
+    run = lambda *a, **kw: subprocess.run([sys.executable, "-m", "hard_decision", *a], cwd=ROOT, env=env, capture_output=True,
                                           text=True, **kw)
     assert run("--project", "x", "add", "keep me", "--source", "s").returncode == 0
     out = json.loads(run("backup", "--out", str(tmp_path / "bk.sqlite3")).stdout)
@@ -152,7 +152,7 @@ def test_cli_backup_and_restore(tmp_path):
 
 def test_first_admin_of_a_server_takes_over_the_migrated_ledger(v1_project, monkeypatch):
     """Moving a v1 (or local-edition) ledger onto a self-hosted server must not strand its decisions."""
-    from decision_ledger import auth, cli
+    from hard_decision import auth, cli
     path = str(v1_project / ".decision-ledger.sqlite3")
     con = dbm.connect(path)  # migrates in place
     monkeypatch.setenv("DL_ADMIN_PASSWORD", "correct horse battery")

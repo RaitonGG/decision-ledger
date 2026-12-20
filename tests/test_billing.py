@@ -8,7 +8,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import pytest
 
 from conftest import free_port
-from decision_ledger import billing, config, core
+from hard_decision import billing, config, core
 
 SECRET = "whsec_testsecret123456"
 

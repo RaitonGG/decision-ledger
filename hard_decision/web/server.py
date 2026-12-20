@@ -51,9 +51,9 @@ def _maintenance(cfg, stop: threading.Event):
             if cfg.backup_interval_hours and cfg.backup_dir and time.time() - last_backup >= cfg.backup_interval_hours * 3600:
                 info = run_backup(cfg)
                 last_backup = time.time()
-                print(f"[decision-ledger] backup written {info['path']}", file=sys.stderr)
+                print(f"[hard-decision] backup written {info['path']}", file=sys.stderr)
         except Exception as e:  # keep serving
-            print(f"[decision-ledger] maintenance error: {e}", file=sys.stderr)
+            print(f"[hard-decision] maintenance error: {e}", file=sys.stderr)
 
 
 def build(cfg):
@@ -88,7 +88,7 @@ def choose_port(host: str, port: int | None, edition: str) -> int:
                 print(f"Port {wanted} is in use by another program; using {p} instead.", flush=True)
                 return p
     raise SystemExit(f"Port {wanted} is already in use by another program. Start with another port, "
-                     f"for example: decision-ledger serve --port {wanted + 1}")
+                     f"for example: hard-decision serve --port {wanted + 1}")
 
 
 def serve(cfg, host: str | None = None, port: int | None = None, open_browser: bool = False):
@@ -100,7 +100,7 @@ def serve(cfg, host: str | None = None, port: int | None = None, open_browser: b
     stop = threading.Event()
     threading.Thread(target=_maintenance, args=(cfg, stop), daemon=True).start()
     shown = "127.0.0.1" if host in ("0.0.0.0", "::") else host
-    print(f"Decision Ledger ({cfg.edition}) on http://{shown}:{port}  database: {cfg.db_path}", flush=True)
+    print(f"Hard Decision ({cfg.edition}) on http://{shown}:{port}  database: {cfg.db_path}", flush=True)
     if cfg.edition == "local":
         url = f"http://{shown}:{port}/local-login?token={app.local_login_token}"
         print(f"Open this private link to sign in (valid while this process runs):\n  {url}", flush=True)
@@ -114,7 +114,7 @@ def serve(cfg, host: str | None = None, port: int | None = None, open_browser: b
     try:
         import waitress  # type: ignore
         # Forwarded headers are interpreted by the app itself, only when DL_TRUST_PROXY=1.
-        waitress.serve(app, host=host, port=port, threads=8, ident="decision-ledger")
+        waitress.serve(app, host=host, port=port, threads=8, ident="hard-decision")
     except ImportError:
         pass
     else:

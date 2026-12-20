@@ -359,7 +359,7 @@ def add_source(db, actor: Actor, decision_id: int, *, label: str, kind: str = "m
                verification_note: str | None = None) -> int:
     label = label.strip()[:500]
     if kind == "manual" and verification is None:
-        verification, verification_note = "unverifiable", "Entered by a person; Decision Ledger cannot check it."
+        verification, verification_note = "unverifiable", "Entered by a person; Hard Decision cannot check it."
     return db.execute("""INSERT INTO decision_sources(decision_id,org_id,kind,label,locator,excerpt,content_sha256,captured_at,
                            verification,verification_note) VALUES (?,?,?,?,?,?,?,?,?,?)""",
                       (decision_id, actor.org_id, kind, label, json.dumps(locator or {}), excerpt[:2000], content_sha256,
@@ -543,9 +543,9 @@ def render_context(payload: dict, *, limit: int = CONTEXT_CHAR_LIMIT, footer_cmd
     items = payload["decisions"]
     stamp = _dt.datetime.fromtimestamp(payload["generated_at"], _dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     if not items:
-        return (f"Decision Ledger: project \"{proj['name']}\" has no approved decisions yet ({stamp}). "
+        return (f"Hard Decision: project \"{proj['name']}\" has no approved decisions yet ({stamp}). "
                 "Suggested and pending decisions are not included until a person approves them.")
-    head = (f"Decision Ledger: {len(items)} approved decision(s) for project \"{proj['name']}\", exported {stamp}.\n"
+    head = (f"Hard Decision: {len(items)} approved decision(s) for project \"{proj['name']}\", exported {stamp}.\n"
             "Each entry was reviewed and approved by a person on this project. Sources show where it came from; "
             "\"unverified\" means the reference could not be checked automatically.\n")
     lines, used, shown = [head], len(head), 0

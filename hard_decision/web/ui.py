@@ -179,7 +179,7 @@ def layout(title: str, body: str, *, ctx: dict) -> str:
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{h(title)} · Decision Ledger</title>
+<title>{h(title)} · Hard Decision</title>
 <link rel="stylesheet" href="/static/app.css">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='4' fill='%231d6b48'/%3E%3Cpath d='M4 8.3l2.7 2.7L12 5.4' stroke='white' stroke-width='1.9' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <script src="/static/app.js" defer></script>
@@ -187,7 +187,7 @@ def layout(title: str, body: str, *, ctx: dict) -> str:
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <header class="top"><div class="top-in">
-  <a class="brand" href="/"><span class="logo" aria-hidden="true"></span>Decision Ledger{ed}</a>
+  <a class="brand" href="/"><span class="logo" aria-hidden="true"></span>Hard Decision{ed}</a>
   {nav}
 </div></header>
 <main id="main" tabindex="-1" class="main{wide}">

@@ -15,7 +15,7 @@ _PATTERNS: list[tuple[str, re.Pattern]] = [
     ("aws-access-key", re.compile(r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b")),
     ("google-api-key", re.compile(r"\bAIza[0-9A-Za-z_\-]{35}\b")),
     ("jwt", re.compile(r"\beyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}")),
-    ("decision-ledger-token", re.compile(r"\bdlt_[A-Za-z0-9_\-]{20,}")),
+    ("hard-decision-token", re.compile(r"\bdlt_[A-Za-z0-9_\-]{20,}")),
     ("bearer-token", re.compile(r"(?i)\b(bearer\s+)[A-Za-z0-9._~+/\-]{16,}=*")),
     ("url-credentials", re.compile(r"(?i)\b([a-z][a-z0-9+.\-]*://)[^/\s:@]+:[^/\s@]+@")),
     ("assigned-secret", re.compile(

@@ -7,8 +7,8 @@ import sqlite3
 import pytest
 
 from conftest import FIXTURES
-from decision_ledger import cli, core, db as dbm, integrations
-from decision_ledger.db import connect
+from hard_decision import cli, core, db as dbm, integrations
+from hard_decision.db import connect
 
 
 @pytest.fixture
@@ -35,14 +35,14 @@ def test_setup_creates_project_links_folder_installs_hooks_and_turns_capture_on(
     out = capsys.readouterr().out
     p = _project(dbp, "shop-api")
     assert p["name"] == "shop-api" and p["auto_capture"] == 1
-    link = json.loads((repo / ".decision-ledger.json").read_text())
+    link = json.loads((repo / ".hard-decision.json").read_text())
     assert link == {"project": "shop-api", "db": dbp}
     claude = json.loads((repo / ".claude" / "settings.local.json").read_text())["hooks"]
     codex = json.loads((integrations.codex_hooks_path(str(repo), "user")).read_text())["hooks"]
     for hooks in (claude, codex):
         assert set(hooks) == {"SessionStart", "SessionEnd", "PreCompact"}
-        assert "decision_ledger capture" in hooks["SessionEnd"][0]["hooks"][0]["command"]
-        assert "decision_ledger hook" in hooks["SessionStart"][0]["hooks"][0]["command"]
+        assert "hard_decision capture" in hooks["SessionEnd"][0]["hooks"][0]["command"]
+        assert "hard_decision hook" in hooks["SessionStart"][0]["hooks"][0]["command"]
     assert "SUGGESTIONS" in out and "Nothing is sent anywhere" in out
 
     # Running it again reuses the project and does not duplicate hooks; --no-capture turns capture off.
@@ -59,7 +59,7 @@ def test_setup_with_name_uses_an_existing_project(folder):
     repo, dbp = folder
     cli.main(["--db", dbp, "init-project", "Potato"])
     cli.main(["--db", dbp, "setup", "--name", "Potato", "--agent", "claude"])
-    assert json.loads((repo / ".decision-ledger.json").read_text())["project"] == "potato"
+    assert json.loads((repo / ".hard-decision.json").read_text())["project"] == "potato"
     con = connect(dbp)
     assert [r["slug"] for r in con.execute("SELECT slug FROM projects")] == ["potato"]
     con.close()
@@ -176,7 +176,7 @@ def test_capture_is_not_limited_by_the_browser_upload_size(folder, tmp_path, mon
     with open(t, "a") as f:  # pad past a 1 MB upload limit with tool output lines
         line = json.dumps({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "x" * 5000}]}})
         f.write((line + "\n") * 300)
-    from decision_ledger import config
+    from hard_decision import config
     cfg = config.load(max_upload_mb=1)
     assert integrations.capture_transcript(dbp, "shop-api", str(t), cfg=cfg)["status"] == "ok"
 
@@ -185,7 +185,7 @@ def test_capture_is_not_limited_by_the_browser_upload_size(folder, tmp_path, mon
 
 def _team_server(server):
     """A self-hosted server with one project, plus a write token and a read token for it."""
-    from decision_ledger import auth
+    from hard_decision import auth
     url, app = server(edition="selfhost")
     con = connect(app.cfg.db_path)
     uid = core.create_user(con, "dev@team.test", "Dev", auth.hash_password("correct horse battery"), site_admin=True)
@@ -202,7 +202,7 @@ def test_connect_command_links_folder_to_a_team_server(folder, server, capsys):
     cli.main(["connect", f"{url}/p/shop-api", "--token", tokens["write"], "--agent", "claude"])
     out = capsys.readouterr().out
     assert 'Connected' in out and '"Shop API"' in out and "switched off for this project" in out
-    link = json.loads((repo / ".decision-ledger.json").read_text())
+    link = json.loads((repo / ".hard-decision.json").read_text())
     assert link == {"project": "shop-api", "server": url}
     hooks = json.loads((repo / ".claude" / "settings.local.json").read_text())["hooks"]
     assert set(hooks) == {"SessionStart", "SessionEnd", "PreCompact"}
@@ -221,7 +221,7 @@ def test_connect_refuses_bad_token_and_changes_nothing(folder, server):
     with pytest.raises(SystemExit) as e:
         cli.main(["connect", f"{url}/p/shop-api", "--token", "dlt_wrong", "--agent", "claude"])
     assert "did not accept that token" in str(e.value)
-    assert not (repo / ".decision-ledger.json").exists() and not (repo / ".claude").exists()
+    assert not (repo / ".hard-decision.json").exists() and not (repo / ".claude").exists()
     with pytest.raises(SystemExit) as e:
         cli.main(["connect", url, "--token", "x"])
     assert "no project in it" in str(e.value)
@@ -277,7 +277,7 @@ def test_team_server_capture_needs_a_write_token_and_respects_local_opt_out(fold
 
 
 def test_server_redacts_and_dedupes_submitted_suggestions(server):
-    from decision_ledger import importers
+    from hard_decision import importers
     url, con, actor, p, tokens = _team_server(server)
     core.update_project_settings(con, actor, p, auto_capture=1)
     p = core.get_project(con, actor, "shop-api")

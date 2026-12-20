@@ -10,7 +10,11 @@ EDITIONS = ("local", "selfhost", "hosted")
 
 def default_db_path() -> str:
     base = os.environ.get("XDG_DATA_HOME") or os.path.join(Path.home(), ".local", "share")
-    return os.path.join(base, "decision-ledger", "ledger.sqlite3")
+    new, old = os.path.join(base, "hard-decision"), os.path.join(base, "decision-ledger")
+    # Ledgers made before the project was renamed stay where they are.
+    if os.path.exists(os.path.join(old, "ledger.sqlite3")) and not os.path.exists(os.path.join(new, "ledger.sqlite3")):
+        return os.path.join(old, "ledger.sqlite3")
+    return os.path.join(new, "ledger.sqlite3")
 
 
 def _bool(name: str, default: bool = False) -> bool:
@@ -58,7 +62,7 @@ class Config:
     trust_proxy: bool = False
     # AGPL-3.0 section 13: users of a network service must be offered the source.
     # If you run a modified version, point this at your modified source.
-    source_url: str = "https://github.com/RaitonGG/decision-ledger"
+    source_url: str = "https://github.com/RaitonGG/hard-decision"
 
     @property
     def billing_enabled(self) -> bool:
@@ -117,7 +121,7 @@ def load(**overrides) -> Config:
         backup_interval_hours=_int("DL_BACKUP_INTERVAL_HOURS", None),
         backup_keep=_int("DL_BACKUP_KEEP", 14),
         trust_proxy=_bool("DL_TRUST_PROXY"),
-        source_url=e("DL_SOURCE_URL", "https://github.com/RaitonGG/decision-ledger"),
+        source_url=e("DL_SOURCE_URL", "https://github.com/RaitonGG/hard-decision"),
     )
     for k, v in overrides.items():
         setattr(cfg, k, v)

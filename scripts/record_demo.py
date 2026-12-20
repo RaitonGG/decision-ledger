@@ -69,7 +69,7 @@ def main() -> None:
     tmp = Path(tempfile.mkdtemp(prefix="dl-demo-"))
     env = {**os.environ, "DL_DB": str(tmp / "ledger.sqlite3"), "XDG_CACHE_HOME": str(tmp / "cache"),
            "XDG_DATA_HOME": str(tmp / "data"), "DL_EDITION": "local"}
-    run = lambda *a, **kw: subprocess.run([sys.executable, "-m", "decision_ledger", *a], env=env, check=True,
+    run = lambda *a, **kw: subprocess.run([sys.executable, "-m", "hard_decision", *a], env=env, check=True,
                                           capture_output=True, text=True, **kw)
     folder = tmp / "shop-api"
     folder.mkdir()
@@ -81,7 +81,7 @@ def main() -> None:
     run("capture-worker", "--slug", "shop-api", "--org-slug", "", "--transcript", str(transcript))
 
     port = free_port()
-    server = subprocess.Popen([sys.executable, "-m", "decision_ledger", "serve", "--port", str(port)], env=env,
+    server = subprocess.Popen([sys.executable, "-m", "hard_decision", "serve", "--port", str(port)], env=env,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     login = None
     deadline = time.time() + 20
@@ -154,7 +154,7 @@ def main() -> None:
                 caption("Reject the rest. Rejected ideas are not suggested again", 2.6)
 
             # The last scene: what the SessionStart hook really prints for that folder.
-            out = subprocess.run([sys.executable, "-m", "decision_ledger", "hook", "claude"], env=env, check=True,
+            out = subprocess.run([sys.executable, "-m", "hard_decision", "hook", "claude"], env=env, check=True,
                                  capture_output=True, text=True,
                                  input=json.dumps({"cwd": str(folder), "hook_event_name": "SessionStart", "source": "startup"}))
             ctx_text = json.loads(out.stdout)["hookSpecificOutput"]["additionalContext"]

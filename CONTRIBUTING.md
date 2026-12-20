@@ -4,9 +4,9 @@ Thanks for helping. Bug reports, ideas and pull requests are welcome.
 
 ## Before you open a pull request
 
-1. **Sign the Contributor License Agreement.** Decision Ledger is offered under AGPL-3.0 and under a [commercial license](COMMERCIAL-LICENSE.md). To keep offering both, the maintainer needs permission to license your contribution under both. Read [CLA.md](CLA.md), then add this line to your pull request description:
+1. **Sign the Contributor License Agreement.** Hard Decision is offered under AGPL-3.0 and under a [commercial license](COMMERCIAL-LICENSE.md). To keep offering both, the maintainer needs permission to license your contribution under both. Read [CLA.md](CLA.md), then add this line to your pull request description:
 
-   > I have read the CLA in CLA.md and I agree to its terms for this and all my future contributions to Decision Ledger.
+   > I have read the CLA in CLA.md and I agree to its terms for this and all my future contributions to Hard Decision.
 
    Pull requests without it can't be merged.
 

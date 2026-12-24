@@ -34,6 +34,7 @@ class Skill:
     body: str = ""
     manual_only: bool = False   # the agent cannot start it by itself
     files: int = 0              # helper files next to SKILL.md
+    plugin: str = ""            # "name@marketplace" for plugin skills
     sessions: int = 0           # sessions in this project that used it
     last_used_at: int = 0
 
@@ -64,7 +65,7 @@ def _frontmatter(text: str) -> tuple[dict, str]:
     return out, text[m.end():]
 
 
-def _read_skill(folder: Path, agent: str, where: str, prefix: str = "") -> Skill | None:
+def _read_skill(folder: Path, agent: str, where: str, prefix: str = "", plugin: str = "") -> Skill | None:
     f = folder / "SKILL.md"
     try:
         if not f.is_file() or f.stat().st_size > MAX_SKILL_BYTES:
@@ -85,7 +86,7 @@ def _read_skill(folder: Path, agent: str, where: str, prefix: str = "") -> Skill
         except OSError:
             manual = False
     return Skill(id=prefix + name, name=prefix + name, description=desc[:2000], path=str(f), where=where, agents={agent},
-                 body=body, manual_only=manual, files=files)
+                 body=body, manual_only=manual, files=files, plugin=plugin)
 
 
 def _home(var: str, default: str) -> Path:
@@ -106,7 +107,7 @@ def _claude_plugins() -> list[tuple[str, Path]]:
     for key, entries in installed.items():
         entries = entries if isinstance(entries, list) else [entries]
         if enabled.get(key) and entries and isinstance(entries[-1], dict) and entries[-1].get("installPath"):
-            out.append((key.split("@")[0], Path(entries[-1]["installPath"])))
+            out.append((key, Path(entries[-1]["installPath"])))
     return out
 
 
@@ -171,12 +172,12 @@ def inventory(folders: list[str]) -> list[Skill]:
     """Skills the agents can load in these code folders, from the locations each agent documents."""
     found: list[Skill] = []
 
-    def add_dir(base: Path, agent: str, where: str, prefix: str = "") -> None:
+    def add_dir(base: Path, agent: str, where: str, prefix: str = "", plugin: str = "") -> None:
         if not base.is_dir():
             return
         for d in sorted(base.iterdir()):
             if d.is_dir() and not d.name.startswith("."):
-                s = _read_skill(d, agent, where, prefix)
+                s = _read_skill(d, agent, where, prefix, plugin)
                 if s:
                     found.append(s)
 
@@ -185,14 +186,15 @@ def inventory(folders: list[str]) -> list[Skill]:
     add_dir(Path.home() / ".agents" / "skills", "codex", "personal")
     add_dir(codex_home / "skills", "codex", "personal")
     add_dir(codex_home / "skills" / ".system", "codex", "built in")
-    for name, path in _claude_plugins():
-        add_dir(path / "skills", "claude", f"plugin {name}", f"{name}:")
+    for key, path in _claude_plugins():
+        name = key.split("@")[0]
+        add_dir(path / "skills", "claude", f"plugin {name}", f"{name}:", key)
     plugins, off = _codex_config()
     for key in sorted(plugins):
         name, _, market = key.partition("@")
         versions = [v for v in (codex_home / "plugins" / "cache" / market / name).glob("*") if v.is_dir()]
         if versions:
-            add_dir(max(versions, key=_version_key) / "skills", "codex", f"plugin {name}", f"{name}:")
+            add_dir(max(versions, key=_version_key) / "skills", "codex", f"plugin {name}", f"{name}:", key)
     for d in _project_dirs(folders):
         add_dir(d / ".claude" / "skills", "claude", "project")
         add_dir(d / ".agents" / "skills", "codex", "project")
@@ -209,10 +211,23 @@ def inventory(folders: list[str]) -> list[Skill]:
             out[real].manual_only = out[real].manual_only and s.manual_only
         else:
             out[real] = s
-    result = list(out.values())
+    # The same skill under the same name in several places (a project's copy for each agent, or your own copy too)
+    # is one skill as well: there is nothing to choose between.
+    same: dict[tuple, Skill] = {}
+    for s in out.values():
+        first = same.setdefault((s.name, s.description, s.body), s)
+        if first is not s:
+            first.agents |= s.agents
+            first.manual_only = first.manual_only and s.manual_only
+            if s.where == "project":
+                first.where, first.path = s.where, s.path
+    result = list(same.values())
     # Claude Code: a personal skill hides a project skill with the same name.
     mine = {s.name for s in result if s.where == "personal" and "claude" in s.agents}
-    result = [s for s in result if not (s.where == "project" and s.agents == {"claude"} and s.name in mine)]
+    for s in result:
+        if s.where == "project" and s.name in mine:
+            s.agents.discard("claude")
+    result = [s for s in result if s.agents]
     seen = Counter(s.id for s in result)
     for s in result:
         if seen[s.id] > 1:

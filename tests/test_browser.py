@@ -284,6 +284,19 @@ def test_skills_page_layout_and_choice(server, browser, tmp_path, monkeypatch):
     page.goto(url + "/p/checkout-service/skills")
     check_page(page)
     page.screenshot(path=str(Path_out("skills.png")))
+    repo = home / "checkout-service"
+    for place, body in ((".agents", "old"), (".claude", "new")):
+        d = repo / place / "skills" / "payments-testing"
+        d.mkdir(parents=True)
+        (d / "SKILL.md").write_text(f"---\nname: payments-testing\ndescription: Water plants.\n---\n{body}\n")
+    app._connections = lambda a, p: [{"id": None, "name": str(repo), "slug": p["slug"], "agents": {"Codex"}, "last_used_at": 1,
+                                      "user_name": "", "scope": "local"}]
+    page.goto(url + "/p/checkout-service/skills/share?skill=release-notes")
+    check_page(page)
+    page.get_by_role("button", name="Add to project").click()
+    page.get_by_text("is in the project for Codex and Claude Code").wait_for()
+    check_page(page)
+    page.locator("#project-skills").screenshot(path=str(Path_out("project-skills.png")))
     for width in (375, 320):
         page.set_viewport_size({"width": width, "height": 800})
         assert page.evaluate(OVERFLOW_JS) <= 0

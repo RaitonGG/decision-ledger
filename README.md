@@ -314,6 +314,25 @@ From a terminal, in a linked folder: `hard-decision skills` (add `--scan` to cou
 
 **Where skills are read from:** `~/.claude/skills`, `~/.agents/skills`, `~/.codex/skills`, enabled plugins of both agents, and `.claude/skills` and `.agents/skills` from the linked folder up to its repository root. Skills you switched off in either agent are left out. Skills built into Claude Code or provided by an app are listed once used, but can't be compared, because their text is not in those folders.
 
+### Share skills with everyone on the project
+
+Codex and Claude Code read project skills from different folders, so a skill committed for one is not seen by the other. On the Skills page, under **All skills**, press **Add to project** on a skill you have. It is copied into the repository twice:
+
+| Folder | Read by |
+|---|---|
+| `.agents/skills/<name>` | Codex |
+| `.claude/skills/<name>` | Claude Code |
+
+Commit both. Everyone who pulls the project has the skill, whichever of the two agents they use, and without needing Hard Decision. From a terminal: `hard-decision skills --share <name>`.
+
+![Project skills, one with two copies that differ](docs/screenshots/project-skills.png)
+
+- **Nothing installs itself.** A skill is instructions, sometimes with scripts, that an agent follows. Sharing through git means a new or changed skill shows up in the diff and can be reviewed like code. Hard Decision doesn't commit, download or install anything.
+- **Before copying,** the page lists what to check: settings or tools that only one of the agents has, other skills it relies on, folders on your computer, and its licence. It refuses a skill that contains a recognizable key or token, or links to files outside its folder. `.env` files are never copied. These checks look for known patterns, so read the skill yourself too.
+- **If the two copies come to differ,** the page says so and you choose which to keep. The replaced copy is moved to `replaced-skills/` next to your ledger, and so is a skill you remove.
+- **Your own skill with the same name** wins over the project's in Claude Code, and Codex shows both. The page points this out when yours is different.
+- **Plugin skills are not copied.** The project can list the plugin in `hard-decision-skills.json` instead. Teammates who use Hard Decision see which of those plugins they are missing; others won't notice the list.
+
 Team servers don't have this page: skill folders are on each person's computer, and nothing about them is sent.
 
 ## Self-hosting (Docker, Hostinger)
@@ -510,6 +529,7 @@ hard_decision/
   core.py         Rules: permissions, tenant scoping, review/approval, context rendering
   importers.py    Transcript parsers, pattern-based detection, source verification
   skills.py       Skill inventory, use counts, overlap detection and the recommendation
+  project_skills.py  Skills kept in the repository for both agents: copy, compare, sync, checks
   redact.py       Secret / personal data redaction
   ai.py           Optional Anthropic API detection (consent-gated)
   integrations.py Hook entry point, installers, link file, remote fetch, AGENTS.md/CLAUDE.md block
@@ -629,8 +649,9 @@ DL_REAL_CODEX=1 python -m pytest -q tests/test_real_integrations.py   # also run
 
 Results on 2026-12-19, macOS (Apple silicon), Python 3.13:
 
-- **Automated tests:** `python -m pytest -q` gives **151 passed, 2 skipped**. The skipped tests are the opt-in Codex checks.
+- **Automated tests:** `python -m pytest -q` gives **166 passed, 2 skipped**. The skipped tests are the opt-in Codex checks.
 - **Skills page:** checked against one real computer with 90 installed skills and real Claude Code and Codex session files, and the overlap detection against a catalogue of about 500 published plugin skills it was not tuned on. It has not been checked with real installed Claude Code plugins; that path is covered by tests with sample files.
+- **Project skills:** a skill was shared, committed and cloned into a fresh folder, and the real Claude Code and Codex programs both listed it there. This checks that they load it, not how well a skill written for one works in the other.
 - **Team-server connection and capture:** `hard-decision connect` was run against a local hosted-edition server, followed by the `SessionStart` and `SessionEnd` hook commands with a fixture transcript. The approved decisions were returned, two suggestions arrived on the server with the Stripe key and email address redacted, and the Connect section showed the computer as connected. This used hook input fed by hand; **it has not yet been run from a real Claude Code or Codex session against a team server.**
 - **Suggestions from sessions, real CLIs:** with Claude Code 2.1.353, a `claude -p` session's `SessionEnd` hook started the worker and the sentence "We decided to use PostgreSQL 16…" appeared as a suggestion. With Codex 0.179.0-alpha.5, `codex exec`'s `SessionEnd` hook did the same from the real Codex session file (the model call itself was refused by an account usage limit, which does not affect the hook). The `PreCompact` path uses the same code and documented input but was not run end to end.
 - **Claude Code 2.1.353, real CLI:**

@@ -12,7 +12,7 @@ import time
 import traceback
 from pathlib import Path
 
-from .. import auth, billing, core, importers, integrations, skills
+from .. import auth, billing, core, importers, integrations, project_skills, skills
 from ..db import connect, now
 from . import ui
 from .http import HTTPError, Request, Response, json_response, redirect, security_headers
@@ -1190,6 +1190,10 @@ hooks), use one of these:</p>
         for i, g in enumerate(o["groups"], 1):
             body += self._skill_card(req, p, g, i, can_review)
 
+        can_manage = core.can(self.db, a, p, "manage") and not p["archived_at"]
+        roots = project_skills.roots(folders)
+        body += self._project_skills_html(req, p, roots, o["skills"], can_manage)
+
         if o["decided"]:
             lis = ""
             for c in o["decided"]:
@@ -1207,14 +1211,20 @@ hooks), use one of these:</p>
                 lis += f"<li><div>{txt}</div>{btn}</li>"
             body += (f'<section class="card" aria-labelledby="skd-h"><h2 id="skd-h">Your choices</h2><ul class="conns">{lis}</ul></section>')
 
+        def add(s):
+            if not can_manage or not roots or s.where in ("project", "built in"):
+                return ""
+            return (f'<a class="btn small ghost" href="/p/{ps}/skills/share?skill={urllib.parse.quote(s.id)}">Add to project'
+                    f'<span class="sr-only">: {h(s.id)}</span></a>')
+
         rows = ""
         for s in sorted(o["skills"], key=lambda s: (-s.sessions, s.id.lower())):
             use = f"{ui.plural(s.sessions, 'session')}, {ui.ago(s.last_used_at)}" if s.sessions else '<span class="muted">not yet</span>'
             rows += (f'<tr><td><code>{h(s.id)}</code></td><td>{h(" and ".join(skills.AGENT_NAME[x] for x in sorted(s.agents)))}</td>'
-                     f'<td>{h(s.where)}</td><td>{use}</td></tr>')
+                     f'<td>{h(s.where)}</td><td>{use}</td><td>{add(s)}</td></tr>')
         for x in o["other"]:
             rows += (f'<tr><td><code>{h(x["name"])}</code></td><td>{h(skills.AGENT_NAME[x["agent"]])}</td><td>built in or from an app</td>'
-                     f'<td>{ui.plural(x["sessions"], "session")}, {ui.ago(x["last_used_at"])}</td></tr>')
+                     f'<td>{ui.plural(x["sessions"], "session")}, {ui.ago(x["last_used_at"])}</td><td></td></tr>')
         opts = [("", "Choose a skill")] + [(s.id, s.id) for s in o["skills"]]
         where = ("" if folders else '<p class="muted">No folder is connected to this project yet, so only your personal skills are listed '
                  f'and use can\'t be counted. <a href="/p/{ps}/agents">Connect a folder</a>.</p>')
@@ -1225,11 +1235,155 @@ hooks), use one of these:</p>
 {ui.select("b", "Second skill", opts, req.query.get("b", ""))}<button class="btn" type="submit">Compare</button></form></section>
 <details class="card more"{"" if n else " open"}><summary>All skills ({len(o["skills"]) + len(o["other"])})</summary>{where}
 <div class="tablewrap" tabindex="0" role="region" aria-label="All skills"><table><thead><tr><th scope="col">Skill</th><th scope="col">Agent</th>
-<th scope="col">From</th><th scope="col">Used in this project</th></tr></thead><tbody>{rows}</tbody></table></div></details>"""
+<th scope="col">From</th><th scope="col">Used in this project</th><th scope="col"><span class="sr-only">Add</span></th></tr></thead><tbody>{rows}</tbody></table></div></details>"""
         else:
             body += ui.empty_state("No skills found", "Claude Code loads skills from <code>~/.claude/skills</code> and Codex from "
                                    "<code>~/.agents/skills</code>. Neither has any yet.")
         return self.render(req, f"Skills · {p['name']}", body)
+
+    # ---- project skills: copies kept in the repository, so teammates get them through git
+    def _keep_dir(self):
+        return Path(self.cfg.db_path).resolve().parent / "replaced-skills"
+
+    def _skill_root(self, a, p, want: str):
+        found = {str(r): r for r in project_skills.roots(self._skill_folders(a, p))}
+        if want not in found:
+            raise HTTPError(404, "That folder is not connected to this project.")
+        return found[want]
+
+    def _project_skills_html(self, req, p, roots, everything, can_manage: bool) -> str:
+        ps, csrf = h(p["slug"]), req.state["csrf"]
+        have = {(x, s.plugin) for s in everything for x in s.agents if s.plugin}
+        out = ""
+        for root in roots:
+            rows, commit = "", []
+            hidden = {"root": str(root)}
+            for s in project_skills.status(root):
+                name, notes, btns = s["name"], [], ""
+                if s["state"] == "same":
+                    pill, commit = '<span class="pill pill-ok">Codex and Claude Code</span>', commit + [name]
+                elif s["state"] == "one":
+                    has = next(iter(s["at"]))
+                    other = "claude" if has == "codex" else "codex"
+                    pill = f'<span class="pill pill-review">{skills.AGENT_NAME[has]} only</span>'
+                    btns = (has, f"Add for {skills.AGENT_NAME[other]}")
+                else:
+                    pill = '<span class="pill pill-review">The two copies differ</span>'
+                    notes.append("Codex and Claude Code are following different versions. Choose the one to keep for both.")
+                if can_manage and s["state"] == "one":
+                    btns = ui.post_button(f"/p/{p['slug']}/skills/sync", btns[1], csrf, cls="btn small",
+                                          extra={**hidden, "name": name, "agent": btns[0]}, aria=f"{btns[1]}: {name}")
+                elif can_manage and s["state"] == "differs":
+                    btns = "".join(ui.post_button(f"/p/{p['slug']}/skills/sync", f"Keep {skills.AGENT_NAME[x]}'s", csrf, cls="btn small",
+                                                  extra={**hidden, "name": name, "agent": x},
+                                                  aria=f"Keep {skills.AGENT_NAME[x]}'s copy of {name}") for x in ("codex", "claude"))
+                else:
+                    btns = ""
+                if s["ignored"]:
+                    notes.append(f"git ignores {' and '.join(s['ignored'])}, so teammates won't get "
+                                 f"{'it' if len(s['ignored']) == 2 else 'that copy'}. Change .gitignore first.")
+                for x in s["personal"]:
+                    notes.append("Claude Code uses your own, different skill with this name instead of the project's." if x == "claude"
+                                 else "You also have your own, different skill with this name, so Codex sees both.")
+                if can_manage:
+                    btns += ui.post_button(f"/p/{p['slug']}/skills/remove", "Remove", csrf, cls="btn small ghost danger",
+                                           extra={**hidden, "name": name}, aria=f"Remove {name} from the project")
+                extra = "".join(f'<br><span class="muted">{h(n)}</span>' for n in notes)
+                rows += f'<li><div><strong><code>{h(name)}</code></strong> {pill}{extra}</div>{btns}</li>'
+            for w in project_skills.wanted_plugins(root):
+                ok = (w["agent"], w["plugin"]) in have
+                how = "" if ok else (f'Run <code>/plugin install {h(w["plugin"])}</code> in Claude Code. You may need to add its marketplace first.'
+                                     if w["agent"] == "claude" else "Install it from the plugin list in Codex.")
+                rm = ui.post_button(f"/p/{p['slug']}/skills/plugin", "Remove", csrf, cls="btn small ghost danger",
+                                    extra={**hidden, "agent": w["agent"], "plugin": w["plugin"], "on": "0"},
+                                    aria=f"Stop asking for {w['plugin']}") if can_manage else ""
+                pill = '<span class="pill pill-ok">Installed</span>' if ok else '<span class="pill pill-review">Not installed here</span>'
+                rows += (f'<li><div><strong><code>{h(w["plugin"])}</code></strong> {pill}<br><span class="muted">'
+                         f'{skills.AGENT_NAME[w["agent"]]} plugin this project asks for. {how}</span></div>{rm}</li>')
+            where = f'<h3><code>{h(skills.short_path(str(root / "x")))}</code></h3>' if len(roots) > 1 else ""
+            out += where + (f'<ul class="conns">{rows}</ul>' if rows else
+                            '<p class="muted">None yet. Open “All skills” below and press “Add to project” on one.</p>')
+        if not roots:
+            out = f'<p class="muted">Connect a code folder first. <a href="/p/{ps}/agents">Connect a folder</a></p>'
+        return (f'<section class="card" id="project-skills" aria-labelledby="skp-h"><h2 id="skp-h">Project skills</h2>'
+                f'<p class="muted">Kept in the repository for both Codex and Claude Code. Commit them, and everyone who pulls the project '
+                f'has them, whichever agent they use.</p>{out}</section>')
+
+    @route("GET", "/p/(?P<slug>[a-z0-9\\-]+)/skills/share")
+    def skill_share_form(self, req, slug):
+        if self.cfg.edition != "local":
+            raise HTTPError(404)
+        a, p = self.actor(req), self._project(req, slug)
+        core.require(self.db, a, p, "manage")
+        folders = self._skill_folders(a, p)
+        roots = project_skills.roots(folders)
+        everything = skills.inventory(folders)
+        s = next((x for x in everything if x.id == req.query.get("skill", "")), None)
+        if not s:
+            raise HTTPError(404, "That skill is not installed any more.")
+        ps, csrf = h(p["slug"]), req.state["csrf"]
+        body = ui.page_header(f"Add {s.name} to the project", crumbs=[(f"/p/{p['slug']}/skills", "Skills")])
+        pick = ui.select("root", "Project folder", [(str(r), skills.short_path(str(r / "x"))) for r in roots])
+        back = f'<a class="btn ghost" href="/p/{ps}/skills">Cancel</a>'
+        if not roots:
+            return self.render(req, "Add a skill", body + f'<div class="card"><p>No code folder is connected to this project yet, so there '
+                               f'is nowhere to put it.</p><p><a class="btn" href="/p/{ps}/agents">Connect a folder</a></p></div>')
+        if s.plugin:
+            agent = sorted(s.agents)[0]
+            body += (f'<form class="card" method="post" action="/p/{ps}/skills/plugin">{ui.csrf_field(csrf)}'
+                     f'<p>This skill comes with the {skills.AGENT_NAME[agent]} plugin <code>{h(s.plugin)}</code>. Plugins aren\'t copied: they '
+                     f'update on their own and may not allow it. Instead, the project can list the plugin, and teammates who use Hard '
+                     f'Decision see that they need it.</p><p class="muted">The list is saved in <code>{project_skills.PLUGIN_FILE}</code>, '
+                     f'which you commit.</p>{pick}<input type="hidden" name="agent" value="{agent}">'
+                     f'<input type="hidden" name="plugin" value="{h(s.plugin)}"><input type="hidden" name="on" value="1">'
+                     f'<div class="actions"><button class="btn primary" type="submit">Ask teammates to install it</button>{back}</div></form>')
+            return self.render(req, "Add a skill", body)
+        r = project_skills.review(s, everything)
+        if r["stop"]:
+            items = "".join(f"<li>{h(x)}</li>" for x in r["stop"])
+            body += f'<div class="card"><h2>This skill can\'t be added</h2><ul>{items}</ul>{back}</div>'
+            return self.render(req, "Add a skill", body)
+        notes = "".join(f"<li>{h(x)}</li>" for x in r["notes"])
+        notes = f'<div class="callout"><div><strong>Check before you add it</strong><ul>{notes}</ul></div></div>' if notes else ""
+        files = "".join(f"<li><code>{h(f)}</code></li>" for f in r["files"])
+        folder = h(Path(s.path).parent.name)
+        body += f"""{notes}<form class="card" method="post" action="/p/{ps}/skills/share">{ui.csrf_field(csrf)}
+<input type="hidden" name="skill" value="{h(s.id)}">{pick}
+<p>It is copied to <code>.agents/skills/{folder}</code> for Codex and <code>.claude/skills/{folder}</code> for Claude Code. Your own copy
+stays as it is. Nothing is committed: you do that when you're ready.</p>
+<details><summary>{ui.plural(len(r["files"]), "file")} to copy</summary><ul>{files}</ul></details>
+<div class="actions"><button class="btn primary" type="submit">Add to project</button>{back}</div></form>"""
+        return self.render(req, "Add a skill", body)
+
+    @route("POST", "/p/(?P<slug>[a-z0-9\\-]+)/skills/(?P<what>share|sync|remove|plugin)")
+    def skill_project_change(self, req, slug, what):
+        a, p, back = self._skills_post(req, slug)
+        root = self._skill_root(a, p, req.form.get("root", ""))
+        name, agent = req.form.get("name", ""), req.form.get("agent", "")
+        if what in ("sync", "plugin") and agent not in skills.AGENT_NAME:
+            raise HTTPError(400, "Unknown agent.")
+        if what == "share":
+            everything = skills.inventory(self._skill_folders(a, p))
+            s = next((x for x in everything if x.id == req.form.get("skill", "")), None)
+            if not s:
+                raise HTTPError(404, "That skill is not installed any more.")
+            name = project_skills.share(self.db, a, p, root, s, everything, self._keep_dir())
+            msg = f"{name} is in the project for Codex and Claude Code. Commit .agents/skills/{name} and .claude/skills/{name} to share it."
+        elif what == "sync":
+            project_skills.sync(self.db, a, p, root, name, agent, self._keep_dir())
+            msg = f"Codex and Claude Code now have the same {name}. Commit the change to share it."
+        elif what == "remove":
+            project_skills.remove(self.db, a, p, root, name, self._keep_dir())
+            msg = f"{name} was taken out of the project. A copy is in {skills.short_path(str(self._keep_dir() / 'x'))}."
+        else:
+            plugin, on = req.form.get("plugin", ""), req.form.get("on") == "1"
+            if on and not any(s.plugin == plugin and agent in s.agents for s in skills.inventory([])):
+                raise HTTPError(400, "That plugin is not installed here.")
+            project_skills.want_plugin(self.db, a, p, root, agent, plugin, on)
+            msg = f"The project now asks for {plugin}. Commit {project_skills.PLUGIN_FILE} to share it." if on else \
+                f"The project no longer asks for {plugin}."
+        self.flash(req, "ok", msg)
+        return back
 
     def _skills_post(self, req, slug):
         if self.cfg.edition != "local":

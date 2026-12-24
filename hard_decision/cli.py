@@ -208,10 +208,24 @@ def cmd_install(args):
 
 
 def cmd_skills(args):
-    from . import skills
+    from . import project_skills, skills
     db = _open(args); a = _actor(db, args); p = _project(db, a, args)
     link = integrations.find_link(os.getcwd())
     folders = [str(link[0])] if link else [os.getcwd()]
+    keep = Path(args.db).resolve().parent / "replaced-skills"
+    root = project_skills.roots(folders)
+    if args.share:
+        everything = skills.inventory(folders)
+        s = next((x for x in everything if x.id == args.share), None)
+        if not s or not root:
+            sys.exit(f"No skill called {args.share} was found. Run `hard-decision skills` in your code folder to see the list."
+                     if root else "Run this in a code folder.")
+        name = project_skills.share(db, a, p, root[0], s, everything, keep)
+        print(f"Added {name} to {root[0]} for Codex (.agents/skills) and Claude Code (.claude/skills).")
+        for n in project_skills.review(s, everything)["notes"]:
+            print(f"  Check: {n}")
+        print("Commit both folders to share it. Nothing was committed.")
+        return
     if args.scan:
         print(f"Counted skill use in {skills.scan_history(db, a, p, folders)['sessions']} past session(s).")
     o = skills.overview(db, a, p, folders)
@@ -221,6 +235,11 @@ def cmd_skills(args):
         print("  No clear winner" if g["unsure"] else f"  Recommended{' (close call)' if g['tie'] else ''}: {g['best'].id}")
         for r in g["reasons"]:
             print(f"    - {r}")
+    for r in root:
+        for s in project_skills.status(r):
+            state = {"same": "for Codex and Claude Code", "differs": "THE TWO COPIES DIFFER",
+                     "one": f"for {skills.AGENT_NAME[next(iter(s['at']))]} only"}[s["state"]]
+            print(f"Project skill {s['name']}: {state}" + (f" (git ignores {', '.join(s['ignored'])})" if s["ignored"] else ""))
     print("\nPick one in the app, on the project's Skills page." if o["groups"] else "No overlapping skills found.")
 
 
@@ -542,6 +561,7 @@ def build_parser(default_db: str) -> argparse.ArgumentParser:
     s.add_argument("--root"); s.set_defaults(fn=cmd_connect)
     s = sub.add_parser("skills", help="list overlapping agent skills and which one to keep")
     s.add_argument("--scan", action="store_true", help="first count skill use in this folder's past sessions")
+    s.add_argument("--share", metavar="SKILL", help="copy a skill into this project for Codex and Claude Code, to commit with git")
     s.set_defaults(fn=cmd_skills)
     s = sub.add_parser("migrate-legacy", help="copy a v1 .decision-ledger.sqlite3 into this ledger"); s.add_argument("file")
     s.set_defaults(fn=cmd_migrate_legacy)

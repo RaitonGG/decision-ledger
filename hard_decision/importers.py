@@ -306,6 +306,10 @@ def import_transcript(db, actor: core.Actor, project, data: bytes, *, kind: str 
         cands = heuristic_candidates(messages, include_assistant=include_assistant)
         origin = "import_heuristic"
 
+    if local_path:  # a session file on this computer: also note which skills the agent used
+        from . import skills
+        skills.record_uses(db, project["id"], skills.find_uses(data.splitlines()), skills.session_id(local_path))
+
     prior = [r["text"] for r in db.execute("SELECT text FROM decisions WHERE project_id=?", (project["id"],))]
     existing = {_norm(t) for t in prior}
     prior_words = [_content_words(t) for t in prior]  # near-duplicates of any existing decision, rejected ones included

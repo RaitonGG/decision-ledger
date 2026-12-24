@@ -7,6 +7,7 @@ Hard Decision records the decisions behind a software project, keeps a link to w
 - Every decision has a source reference. The interface states whether that source could be checked.
 - **Only approved decisions are given to agents.** Editing an approved decision, or adding a source to it, sends it back to review. It is not given to agents again until someone approves the new revision.
 - Decisions can be found automatically in conversations you import, and, if it is switched on for a project, in finished Claude Code and Codex sessions, on your own computer or on a team server. Those come in as **suggestions**, kept separate from approved decisions.
+- On your own computer, it also shows which [skills](#skills-that-do-the-same-job) your agents use, points out the ones that do the same job, and recommends one. You pick.
 - Approved decisions are not a guarantee. An agent can still ignore or misread them.
 
 There are three editions, all built from this one codebase:
@@ -27,21 +28,32 @@ There are three editions, all built from this one codebase:
 2. [Using the ledger](#using-the-ledger)
 3. [Claude Code and Codex](#claude-code-and-codex)
 4. [Importing conversations and finding decisions](#importing-conversations-and-finding-decisions)
-5. [Self-hosting (Docker, Hostinger)](#self-hosting-docker-hostinger)
-6. [Hosted team edition and billing](#hosted-team-edition-and-billing)
-7. [Configuration reference](#configuration-reference)
-8. [Backup, restore and updates](#backup-restore-and-updates)
-9. [Upgrading from the v1 prototype](#upgrading-from-the-v1-prototype) and [Renamed from Decision Ledger](#renamed-from-decision-ledger)
-10. [Architecture](#architecture)
-11. [Security and privacy](#security-and-privacy)
-12. [Operating costs and unknowns](#operating-costs-and-unknowns)
-13. [Tests](#tests)
-14. [What is verified and what is not](#what-is-verified-and-what-is-not)
-15. [License](#license)
+5. [Skills that do the same job](#skills-that-do-the-same-job)
+6. [Self-hosting (Docker, Hostinger)](#self-hosting-docker-hostinger)
+7. [Hosted team edition and billing](#hosted-team-edition-and-billing)
+8. [Configuration reference](#configuration-reference)
+9. [Backup, restore and updates](#backup-restore-and-updates)
+10. [Upgrading from the v1 prototype](#upgrading-from-the-v1-prototype) and [Renamed from Decision Ledger](#renamed-from-decision-ledger)
+11. [Architecture](#architecture)
+12. [Security and privacy](#security-and-privacy)
+13. [Operating costs and unknowns](#operating-costs-and-unknowns)
+14. [Tests](#tests)
+15. [What is verified and what is not](#what-is-verified-and-what-is-not)
+16. [License](#license)
 
 ---
 
 ## Quick start (local)
+
+**The short way: ask your agent.** Open Claude Code or Codex in your project and give it this:
+
+```text
+Install Hard Decision in this project. Follow https://raw.githubusercontent.com/RaitonGG/hard-decision/main/INSTALL.md step by step, then tell me what you did.
+```
+
+[`INSTALL.md`](INSTALL.md) is written for the agent. It installs the command, sets up the folder, keeps the machine-specific files out of git, checks that the hook answers, and tells you how to review. It is told never to approve a decision for you. Hard Decision starts working in your next session.
+
+**By hand:**
 
 You need Python 3.10 or newer (tested on 3.13 and 3.14). The core has no dependencies.
 
@@ -280,6 +292,30 @@ Suggestions are never given to agents until a person approves them.
 
 Messages are redacted before they are sent. The model used is `claude-opus-5-5`, and it can be changed with `DL_AI_MODEL`. Set `DL_DISABLE_AI=1` to turn AI off everywhere, whatever the other settings say.
 
+## Skills that do the same job
+
+Coding agents load skills (folders with a `SKILL.md`) from several places, and it is easy to end up with two that do the same thing. In the local edition, each project has a **Skills** page that shows:
+
+- **every skill** Claude Code and Codex can load in the project's folders, and how many sessions in this project used it;
+- **skills that overlap**, with a recommendation and the reasons for it;
+- **your choices**, which you can undo.
+
+![Two skills that do the same job, with a recommendation](docs/screenshots/skills.png)
+
+Press **Use …** on the one you want, whether or not it is the recommended one. That creates an approved decision ("In Codex, when a task fits both, use the skill `pdf`, not `pdf:pdf`"), so agents are told from their next session. **Keep them all** stops the question. Nothing is deleted or switched off, and an agent can still ignore the decision. If the project requires a second reviewer, the decision waits for that person.
+
+From a terminal, in a linked folder: `hard-decision skills` (add `--scan` to count past sessions first).
+
+**How overlaps are found.** Names and descriptions are compared on your computer, without an AI model. Skills are not compared when no single agent loads both, when one names the other in its text, when one builds and the other reviews, or when they come from the same plugin. Because only wording is compared, some overlaps are missed and some are wrong. Use **Compare any two** for a pair it missed.
+
+**What the recommendation is based on.** Things that can be counted: which one your sessions already use, whether the agent can start it by itself, whether its description says when to use it, how detailed its instructions are, whether it comes with helper files, and whether it belongs to this project. It does not test which skill gives better results. When nothing separates them, it says so.
+
+**How use is counted.** In Claude Code, calls to the Skill tool and skills you start as `/name`. Codex has no skill tool, so a command that opens a skill's `SKILL.md` counts. Use is recorded when a finished session is scanned for suggestions, or when you press **Count past sessions**. Only the skill's name, the session id and the time are stored.
+
+**Where skills are read from:** `~/.claude/skills`, `~/.agents/skills`, `~/.codex/skills`, enabled plugins of both agents, and `.claude/skills` and `.agents/skills` from the linked folder up to its repository root. Skills you switched off in either agent are left out. Skills built into Claude Code or provided by an app are listed once used, but can't be compared, because their text is not in those folders.
+
+Team servers don't have this page: skill folders are on each person's computer, and nothing about them is sent.
+
 ## Self-hosting (Docker, Hostinger)
 
 The self-hosted edition works without any subscription or billing configuration.
@@ -473,6 +509,7 @@ hard_decision/
   db.py           SQLite schema v2, migrations, v1 upgrade, backup/restore
   core.py         Rules: permissions, tenant scoping, review/approval, context rendering
   importers.py    Transcript parsers, pattern-based detection, source verification
+  skills.py       Skill inventory, use counts, overlap detection and the recommendation
   redact.py       Secret / personal data redaction
   ai.py           Optional Anthropic API detection (consent-gated)
   integrations.py Hook entry point, installers, link file, remote fetch, AGENTS.md/CLAUDE.md block
@@ -592,7 +629,8 @@ DL_REAL_CODEX=1 python -m pytest -q tests/test_real_integrations.py   # also run
 
 Results on 2026-12-19, macOS (Apple silicon), Python 3.13:
 
-- **Automated tests:** `python -m pytest -q` gives **127 passed, 2 skipped**. The skipped tests are the opt-in Codex checks.
+- **Automated tests:** `python -m pytest -q` gives **151 passed, 2 skipped**. The skipped tests are the opt-in Codex checks.
+- **Skills page:** checked against one real computer with 90 installed skills and real Claude Code and Codex session files, and the overlap detection against a catalogue of about 500 published plugin skills it was not tuned on. It has not been checked with real installed Claude Code plugins; that path is covered by tests with sample files.
 - **Team-server connection and capture:** `hard-decision connect` was run against a local hosted-edition server, followed by the `SessionStart` and `SessionEnd` hook commands with a fixture transcript. The approved decisions were returned, two suggestions arrived on the server with the Stripe key and email address redacted, and the Connect section showed the computer as connected. This used hook input fed by hand; **it has not yet been run from a real Claude Code or Codex session against a team server.**
 - **Suggestions from sessions, real CLIs:** with Claude Code 2.1.353, a `claude -p` session's `SessionEnd` hook started the worker and the sentence "We decided to use PostgreSQL 16…" appeared as a suggestion. With Codex 0.179.0-alpha.5, `codex exec`'s `SessionEnd` hook did the same from the real Codex session file (the model call itself was refused by an account usage limit, which does not affect the hook). The `PreCompact` path uses the same code and documented input but was not run end to end.
 - **Claude Code 2.1.353, real CLI:**

@@ -7,7 +7,7 @@ import sqlite3
 import time
 from pathlib import Path
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -183,6 +183,30 @@ CREATE TABLE IF NOT EXISTS billing_events (
 );
 """
 
+# v4: skills used in agent sessions, and which of two overlapping skills a person picked.
+SKILL_TABLES = """
+CREATE TABLE IF NOT EXISTS skill_uses (
+  project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  agent TEXT NOT NULL,
+  skill TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  last_used_at INTEGER NOT NULL,
+  PRIMARY KEY (project_id, agent, skill, session_id)
+);
+
+CREATE TABLE IF NOT EXISTS skill_choices (
+  id INTEGER PRIMARY KEY,
+  project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  members TEXT NOT NULL,
+  chosen TEXT,
+  decision_id INTEGER REFERENCES decisions(id) ON DELETE CASCADE,
+  decided_by INTEGER,
+  decided_at INTEGER NOT NULL,
+  UNIQUE (project_id, members)
+);
+"""
+SCHEMA += SKILL_TABLES
+
 
 class LegacyDatabase(Exception):
     pass
@@ -236,6 +260,9 @@ def migrate_db(db: sqlite3.Connection, path: str, legacy_project: str | None = N
         if 0 < version < 3:
             # v3: per-project switch for capturing suggestions from finished agent sessions.
             db.execute("ALTER TABLE projects ADD COLUMN auto_capture INTEGER NOT NULL DEFAULT 0")
+        if 0 < version < 4:
+            for stmt in _split(SKILL_TABLES):
+                db.execute(stmt)
         db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
         db.execute("COMMIT")
     except Exception:

@@ -207,6 +207,23 @@ def cmd_install(args):
           "They are not guaranteed to follow them.")
 
 
+def cmd_skills(args):
+    from . import skills
+    db = _open(args); a = _actor(db, args); p = _project(db, a, args)
+    link = integrations.find_link(os.getcwd())
+    folders = [str(link[0])] if link else [os.getcwd()]
+    if args.scan:
+        print(f"Counted skill use in {skills.scan_history(db, a, p, folders)['sessions']} past session(s).")
+    o = skills.overview(db, a, p, folders)
+    print(f"{len(o['skills'])} skill(s) available, {sum(1 for s in o['skills'] if s.sessions)} used in this project.")
+    for g in o["groups"]:
+        print(f"\n{'Same job' if g['score'] >= skills.STRONG else 'May overlap'}: {', '.join(m.id for m in g['members'])}")
+        print("  No clear winner" if g["unsure"] else f"  Recommended{' (close call)' if g['tie'] else ''}: {g['best'].id}")
+        for r in g["reasons"]:
+            print(f"    - {r}")
+    print("\nPick one in the app, on the project's Skills page." if o["groups"] else "No overlapping skills found.")
+
+
 def cmd_uninstall(args):
     path = integrations.uninstall(args.agent, args.root or os.getcwd(), args.scope)
     print(f"Removed Hard Decision hook from {path} (if present).")
@@ -523,6 +540,9 @@ def build_parser(default_db: str) -> argparse.ArgumentParser:
     s.add_argument("--agent", choices=["claude", "codex", "all"], help="default: every agent found on this computer")
     s.add_argument("--no-capture", action="store_true", help="never send suggestions from this folder's sessions")
     s.add_argument("--root"); s.set_defaults(fn=cmd_connect)
+    s = sub.add_parser("skills", help="list overlapping agent skills and which one to keep")
+    s.add_argument("--scan", action="store_true", help="first count skill use in this folder's past sessions")
+    s.set_defaults(fn=cmd_skills)
     s = sub.add_parser("migrate-legacy", help="copy a v1 .decision-ledger.sqlite3 into this ledger"); s.add_argument("file")
     s.set_defaults(fn=cmd_migrate_legacy)
     s = sub.add_parser("backup"); s.add_argument("--out"); s.set_defaults(fn=cmd_backup)

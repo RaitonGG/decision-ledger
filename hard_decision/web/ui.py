@@ -217,14 +217,16 @@ def page_header(title: str, subtitle: str = "", actions: str = "", crumbs: list[
     return f'<div class="pagehead">{bc}<div class="pagehead-row"><div><h1>{h(title)}</h1>{sub}</div>{act}</div></div>'
 
 
-def project_header(p, active: str, counts: dict, *, can_manage: bool, connected: bool, q: str = "") -> str:
-    """Title, the four sections of a project, and one search box that looks through everything."""
+def project_header(p, active: str, counts: dict, *, can_manage: bool, connected: bool, q: str = "", skills: int | None = None) -> str:
+    """Title, the sections of a project, and one search box that looks through everything."""
     slug = h(p["slug"])
     to_review = counts["suggested"] + counts["pending"]
     dot = '<span class="dot dot-on" aria-hidden="true"></span>' if connected else '<span class="dot" aria-hidden="true"></span>'
     tabs = [("review", f"/p/{slug}", "Review", f'<span class="tabcount{" hot" if to_review else ""}">{to_review}</span>'),
             ("decisions", f"/p/{slug}?view=approved", "Decisions", f'<span class="tabcount">{counts["approved"]}</span>'),
             ("connect", f"/p/{slug}/agents", "Connect", dot)]
+    if skills is not None:
+        tabs.append(("skills", f"/p/{slug}/skills", "Skills", f'<span class="tabcount hot">{skills}</span>' if skills else ""))
     if can_manage:
         tabs.append(("settings", f"/p/{slug}/settings", "Settings", ""))
     items = "".join(f'<li><a href="{u}"{" aria-current=page" if k == active else ""}>{t} {extra}</a></li>' for k, u, t, extra in tabs)

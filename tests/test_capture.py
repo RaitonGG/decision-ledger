@@ -162,7 +162,7 @@ def test_v2_database_is_upgraded_with_capture_off(tmp_path):
         DROP TABLE projects; ALTER TABLE p2 RENAME TO projects; PRAGMA user_version=2;""")
     con.close()
     con = connect(path)
-    assert dbm.schema_version(con) == dbm.SCHEMA_VERSION == 3
+    assert dbm.schema_version(con) == dbm.SCHEMA_VERSION
     assert con.execute("SELECT auto_capture FROM projects WHERE slug='old'").fetchone()[0] == 0
     con.close()
 

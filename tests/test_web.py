@@ -331,6 +331,7 @@ def test_capture_switch_in_project_settings_and_setup_command_on_agents_page(ser
     assert 'name="auto_capture" value="1" checked' in text
     st, text, _ = c.get("/p/potato/agents")
     assert 'hard-decision setup --name &quot;Potato&quot;' in text and "Suggestions from finished sessions are on" in text
+    assert "Or ask your agent to do it" in text and "raw.githubusercontent.com/RaitonGG/hard-decision/main/INSTALL.md" in text
 
 
 def test_bulk_approve_and_reject_selected_and_reject_all_shown(server):

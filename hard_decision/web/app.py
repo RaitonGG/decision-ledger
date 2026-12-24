@@ -8,10 +8,11 @@ import mimetypes
 import re
 import secrets
 import threading
+import time
 import traceback
 from pathlib import Path
 
-from .. import auth, billing, core, importers, integrations
+from .. import auth, billing, core, importers, integrations, skills
 from ..db import connect, now
 from . import ui
 from .http import HTTPError, Request, Response, json_response, redirect, security_headers
@@ -34,6 +35,7 @@ class App:
         self.local = threading.local()
         self.throttle = auth.Throttle()
         self.flashes: dict[str, list] = {}
+        self._skills_seen: dict[int, tuple[float, list]] = {}
         self.local_login_token = secrets.token_urlsafe(32) if cfg.edition == "local" else None
         self.setup_token = cfg.setup_token or (secrets.token_urlsafe(18) if cfg.edition != "local" else "")
         self.limit_checker = billing.make_limit_checker(cfg)
@@ -547,12 +549,14 @@ docker compose logs app  # shows the setup token if you did not set one</code></
         return core.get_project(self.db, self.actor(req), slug)
 
     def _head(self, req, p, active: str, q: str = "") -> tuple[str, dict, list[dict]]:
-        """The project header shared by its four sections. Returns (html, counts, connections)."""
+        """The project header shared by its sections. Returns (html, counts, connections)."""
         a = self.actor(req)
         c = core.counts(self.db, a, p)
         conns = self._connections(a, p)
         connected = any(x["last_used_at"] for x in conns)
-        html = ui.project_header(p, active, c, can_manage=core.can(self.db, a, p, "manage"), connected=connected, q=q)
+        overlaps = self._skill_overlaps(a, p, conns)
+        html = ui.project_header(p, active, c, can_manage=core.can(self.db, a, p, "manage"), connected=connected, q=q,
+                                 skills=None if overlaps is None else len(overlaps))
         if p["archived_at"]:
             html += '<div class="flash flash-warn" role="status">This project is archived. Its decisions are not given to agents.</div>'
         return html, c, conns
@@ -615,6 +619,11 @@ docker compose logs app  # shows the setup token if you did not set one</code></
         back = f"/p/{p['slug']}" + (f"?view={view}" if view != "review" else "") + (f"&q={urllib.parse.quote(q)}" if q else "")
 
         if view == "review":
+            same = [g for g in self._skill_overlaps(a, p, conns) or [] if g["score"] >= skills.STRONG]
+            if same:
+                eg = " and ".join(f"<code>{h(m.id)}</code>" for m in same[0]["members"])
+                body += (f'<div class="callout"><p><strong>Some of your skills do the same job</strong>, for example {eg}. '
+                         f'Pick the ones agents should use.</p><a class="btn small" href="/p/{ps}/skills">Compare skills</a></div>')
             rows = [r for r in core.list_decisions(self.db, a, p) if r["status"] in ("suggested", "pending")]
             if total == 0:
                 return self.render(req, p["name"], body + self._getting_started(req, p, connected))
@@ -1022,6 +1031,13 @@ Limit {self.cfg.max_upload_mb} MB.</p></div>
                 ("later", "Not working?", ui.command("hard-decision doctor") +
                  '<p class="muted">Shows the link, the installed hooks and the most recent hook runs.</p>')])
             setup += f'<p class="muted">Suggestions from finished sessions are {h(capture)}.</p>'
+            src = self.cfg.source_url
+            if src.startswith("https://github.com/"):
+                raw = src.replace("https://github.com/", "https://raw.githubusercontent.com/").rstrip("/") + "/main/INSTALL.md"
+                setup += ('<div class="askagent"><h3>Or ask your agent to do it</h3><p class="muted">Paste this into Claude Code or Codex, '
+                          'opened in the code folder. It sets the folder up and tells you what it did.</p>'
+                          + ui.command(f"Install Hard Decision in this project. Follow {raw} step by step, then tell me what you did.")
+                          + "</div>")
             title = "Connect a folder"
         else:
             if new_token:
@@ -1081,6 +1097,175 @@ hooks), use one of these:</p>
 <code>hard-decision write-context AGENTS.md</code>. Run it again after approving changes.</li>
 <li>Mid-session, paste the Markdown or ask the agent to read the exported file.</li></ul></details>"""
         return self.render(req, f"Connect · {p['name']}", body)
+
+    # ------------------------------------------------------------ skills (local edition: skill folders are on this computer)
+    def _skill_folders(self, a, p) -> list[str]:
+        return [x["name"] for x in self._connections(a, p)]
+
+    def _skill_overlaps(self, a, p, conns, fresh: bool = False) -> list[dict] | None:
+        """Open overlaps for the tab count and the note on Review. Kept for a minute; never breaks a page."""
+        if self.cfg.edition != "local" or p["archived_at"]:
+            return None
+        hit = self._skills_seen.get(p["id"])
+        if hit and not fresh and time.time() - hit[0] < 60:
+            return hit[1]
+        try:
+            groups = skills.overview(self.db, a, p, [x["name"] for x in conns])["groups"]
+        except Exception:
+            traceback.print_exc()
+            groups = []
+        self._skills_seen[p["id"]] = (time.time(), groups)
+        return groups
+
+    def _skill_card(self, req, p, g, n: int, can_review: bool) -> str:
+        members, best = g["members"], g["best"]
+        csrf, ps = req.state["csrf"], h(p["slug"])
+        ids = "".join(f'<input type="hidden" name="ids" value="{h(m.id)}">' for m in members)
+        agents = " and ".join(skills.AGENT_NAME[x] for x in g["agents"])
+        if g["same_text"]:
+            head = "These are copies of the same skill"
+        elif g["score"] is None:
+            head = "Compare these skills"
+        elif g["score"] >= skills.STRONG:
+            head = "These skills look like they do the same job"
+        else:
+            head = "These skills may overlap"
+        rec = "It's a close call, but we'd keep" if g["tie"] else ("We'd keep" if g["clear"] else "We'd lean towards")
+        why = "".join(f"<li>{h(r[:1].upper() + r[1:])}.</li>" for r in g["reasons"])
+        why = f"<ul>{why}</ul>" if why else ""
+        for sid, points in g["for_others"]:
+            why += f'<p class="skother">In favour of <code>{h(sid)}</code>: {h("; ".join(points))}.</p>'
+        lead = f"<p><strong>{rec} <code>{h(best.id)}</code>.</strong></p>"
+        if g["unsure"]:
+            lead, best = "<p><strong>No clear winner.</strong> Nothing we can measure sets them apart, so go by the descriptions.</p>", None
+        opts = ""
+        for m in members:
+            use = f"Used in {ui.plural(m.sessions, 'session')} here, last {ui.ago(m.last_used_at)}" if m.sessions else "Not used here yet"
+            facts = [use, h(m.where[:1].upper() + m.where[1:]), ui.plural(m.lines, "line")]
+            btn = (f'<button class="btn small{" ok" if m is best else ""}" type="submit" name="chosen" value="{h(m.id)}">'
+                   f'Use {h(m.id)}</button>') if can_review else ""
+            tag = ' <span class="pill pill-ok">Recommended</span>' if m is best else ""
+            opts += (f'<li class="skopt"><h3><code>{h(m.id)}</code>{tag}</h3>'
+                     f'<p>{h(ui.clip(m.description, 320)) or "No description."}</p>'
+                     f'<p class="muted skfacts">{" · ".join(facts)}<br><code>{h(skills.short_path(m.path))}</code></p>{btn}</li>')
+        keep = '<button class="btn small ghost" type="submit" name="keep" value="1">Keep them all, they do different things</button>' \
+            if can_review else ""
+        return f"""<section class="card skgroup" aria-labelledby="sk-{n}"><div class="cardhead"><h2 id="sk-{n}">{head}</h2>
+<span class="muted">{"Both" if len(members) == 2 else "All"} available to {h(agents)}</span></div>
+<div class="skrec">{lead}{why}</div>
+<form method="post" action="/p/{ps}/skills/choose">{ui.csrf_field(csrf)}{ids}<ul class="skopts">{opts}</ul>{keep}</form></section>"""
+
+    @route("GET", "/p/(?P<slug>[a-z0-9\\-]+)/skills")
+    def skills_page(self, req, slug):
+        if self.cfg.edition != "local":
+            raise HTTPError(404, "Skills are only shown in the local edition, because skill folders are on each person's computer.")
+        a = self.actor(req)
+        p = self._project(req, slug)
+        folders = self._skill_folders(a, p)
+        o = skills.overview(self.db, a, p, folders)
+        self._skills_seen[p["id"]] = (time.time(), o["groups"])
+        body, _, _ = self._head(req, p, "skills")
+        ps, csrf = h(p["slug"]), req.state["csrf"]
+        can_review = core.can(self.db, a, p, "review") and not p["archived_at"]
+        by_id = {s.id: s for s in o["skills"]}
+
+        n = len(o["groups"])
+        scan = (ui.post_button(f"/p/{p['slug']}/skills/scan", "Count past sessions", csrf, cls="btn small")
+                if folders and core.can(self.db, a, p, "import") else "")
+        title = f'{ui.plural(n, "choice")} to make' if n else "No overlapping skills"
+        body += (f'<div class="sechead"><div><h2>{title}</h2><p class="muted">Skills your agents can load, and the ones that seem to do '
+                 f'the same job. Pick one and agents are told to use it. Nothing is deleted or switched off.</p></div>'
+                 f'<div class="actions">{scan}</div></div>')
+
+        ca, cb = by_id.get(req.query.get("a", "")), by_id.get(req.query.get("b", ""))
+        if req.query.get("a") or req.query.get("b"):
+            if not ca or not cb or ca is cb:
+                body += '<div class="callout"><p>Choose two different skills to compare.</p></div>'
+            elif not ca.agents & cb.agents:
+                body += ('<div class="callout"><p>No agent loads both of these, so they never compete: '
+                         f'<code>{h(ca.id)}</code> is for {h(" and ".join(skills.AGENT_NAME[x] for x in sorted(ca.agents)))} and '
+                         f'<code>{h(cb.id)}</code> is for {h(" and ".join(skills.AGENT_NAME[x] for x in sorted(cb.agents)))}.</p></div>')
+            else:
+                body += self._skill_card(req, p, skills.compare([ca, cb]), 0, can_review)
+        for i, g in enumerate(o["groups"], 1):
+            body += self._skill_card(req, p, g, i, can_review)
+
+        if o["decided"]:
+            lis = ""
+            for c in o["decided"]:
+                names = " and ".join(f"<code>{h(m)}</code>" for m in c["members"])
+                if c["chosen"]:
+                    wait = "" if c["status"] == "approved" else " It still needs another person's approval."
+                    txt = (f'<strong>Use <code>{h(c["chosen"])}</code></strong><br><span class="muted">Chosen between {names}. '
+                           f'<a href="/d/{c["decision_id"]}">See the decision</a>.{wait}</span>')
+                else:
+                    txt = f'<strong>Keep all</strong><br><span class="muted">{names}</span>'
+                if c["missing"]:
+                    txt += f'<br><span class="muted">No longer installed: {h(", ".join(c["missing"]))}</span>'
+                btn = ui.post_button(f"/p/{p['slug']}/skills/undo", "Undo", csrf, cls="btn small ghost", extra={"id": str(c["id"])},
+                                     aria=f"Undo the choice between {' and '.join(c['members'])}") if can_review else ""
+                lis += f"<li><div>{txt}</div>{btn}</li>"
+            body += (f'<section class="card" aria-labelledby="skd-h"><h2 id="skd-h">Your choices</h2><ul class="conns">{lis}</ul></section>')
+
+        rows = ""
+        for s in sorted(o["skills"], key=lambda s: (-s.sessions, s.id.lower())):
+            use = f"{ui.plural(s.sessions, 'session')}, {ui.ago(s.last_used_at)}" if s.sessions else '<span class="muted">not yet</span>'
+            rows += (f'<tr><td><code>{h(s.id)}</code></td><td>{h(" and ".join(skills.AGENT_NAME[x] for x in sorted(s.agents)))}</td>'
+                     f'<td>{h(s.where)}</td><td>{use}</td></tr>')
+        for x in o["other"]:
+            rows += (f'<tr><td><code>{h(x["name"])}</code></td><td>{h(skills.AGENT_NAME[x["agent"]])}</td><td>built in or from an app</td>'
+                     f'<td>{ui.plural(x["sessions"], "session")}, {ui.ago(x["last_used_at"])}</td></tr>')
+        opts = [("", "Choose a skill")] + [(s.id, s.id) for s in o["skills"]]
+        where = ("" if folders else '<p class="muted">No folder is connected to this project yet, so only your personal skills are listed '
+                 f'and use can\'t be counted. <a href="/p/{ps}/agents">Connect a folder</a>.</p>')
+        if o["skills"] or o["other"]:
+            body += f"""<section class="card" aria-labelledby="skc-h"><h2 id="skc-h">Compare any two</h2>
+<p class="muted">Overlaps are found by comparing names and descriptions, so some are missed and some are wrong.</p>
+<form method="get" action="/p/{ps}/skills" class="skcompare">{ui.select("a", "First skill", opts, req.query.get("a", ""))}
+{ui.select("b", "Second skill", opts, req.query.get("b", ""))}<button class="btn" type="submit">Compare</button></form></section>
+<details class="card more"{"" if n else " open"}><summary>All skills ({len(o["skills"]) + len(o["other"])})</summary>{where}
+<div class="tablewrap" tabindex="0" role="region" aria-label="All skills"><table><thead><tr><th scope="col">Skill</th><th scope="col">Agent</th>
+<th scope="col">From</th><th scope="col">Used in this project</th></tr></thead><tbody>{rows}</tbody></table></div></details>"""
+        else:
+            body += ui.empty_state("No skills found", "Claude Code loads skills from <code>~/.claude/skills</code> and Codex from "
+                                   "<code>~/.agents/skills</code>. Neither has any yet.")
+        return self.render(req, f"Skills · {p['name']}", body)
+
+    def _skills_post(self, req, slug):
+        if self.cfg.edition != "local":
+            raise HTTPError(404)
+        a, p = self.actor(req), self._project(req, slug)
+        self._skills_seen.pop(p["id"], None)
+        return a, p, redirect(f"/p/{p['slug']}/skills")
+
+    @route("POST", "/p/(?P<slug>[a-z0-9\\-]+)/skills/choose")
+    def skills_choose(self, req, slug):
+        a, p, back = self._skills_post(req, slug)
+        chosen = None if req.form.get("keep") else req.form.get("chosen", "")
+        r = skills.pick(self.db, a, p, self._skill_folders(a, p), req.form_list("ids"), chosen)
+        if chosen is None:
+            msg = "Kept them all. You won't be asked about these again."
+        elif r["status"] == "approved":
+            msg = f"Agents will be told to use {chosen}, starting with their next session."
+        else:
+            msg = f"You chose {chosen}. Agents are told once another person approves it."
+        self.flash(req, "ok", msg)
+        return back
+
+    @route("POST", "/p/(?P<slug>[a-z0-9\\-]+)/skills/undo")
+    def skills_undo(self, req, slug):
+        a, p, back = self._skills_post(req, slug)
+        cid = req.form.get("id", "")
+        skills.undo(self.db, a, p, int(cid) if cid.isdigit() else 0)
+        self.flash(req, "ok", "Choice undone. If it had made a decision, that is now archived.")
+        return back
+
+    @route("POST", "/p/(?P<slug>[a-z0-9\\-]+)/skills/scan")
+    def skills_scan(self, req, slug):
+        a, p, back = self._skills_post(req, slug)
+        r = skills.scan_history(self.db, a, p, self._skill_folders(a, p))
+        self.flash(req, "ok", f"Counted skill use in {ui.plural(r['sessions'], 'past session')}. No suggestions were made.")
+        return back
 
     @route("POST", "/p/(?P<slug>[a-z0-9\\-]+)/tokens")
     def project_token(self, req, slug):

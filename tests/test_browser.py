@@ -258,3 +258,36 @@ def test_screenshots_for_docs(server, browser):
     page.screenshot(path=str(Path_out("review-queue.png")))
     page.locator(".dcard .dtext a").first.click()
     page.screenshot(path=str(Path_out("decision-detail.png")), full_page=True)
+
+
+def test_skills_page_layout_and_choice(server, browser, tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(home / ".claude"))
+    monkeypatch.setenv("CODEX_HOME", str(home / ".codex"))
+    lines = "\n".join(f"{i}. Step {i}." for i in range(1, 60))
+    for name, desc, body in [
+            ("docx", "Use when the user wants to create, read or edit Word documents (.docx), tracked changes or comments.", lines),
+            ("word-documents", "Create and edit Word documents (.docx) with comments and tracked changes.", "1. Write the document."),
+            ("release-notes", "Write release notes from merged pull requests.", "1. List the pull requests.")]:
+        d = home / ".claude" / "skills" / name
+        d.mkdir(parents=True)
+        (d / "SKILL.md").write_text(f"---\nname: {name}\ndescription: {desc}\n---\n{body}\n")
+    url, app = server(edition="local")
+    page = browser.new_context(viewport={"width": 1280, "height": 900}).new_page()
+    errors = []
+    page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
+    page.goto(f"{url}/local-login?token={app.local_login_token}")
+    page.goto(url + "/projects/new")
+    page.get_by_label("Project name").fill("Checkout service")
+    page.get_by_role("button", name="Create project").click()
+    page.goto(url + "/p/checkout-service/skills")
+    check_page(page)
+    page.screenshot(path=str(Path_out("skills.png")))
+    for width in (375, 320):
+        page.set_viewport_size({"width": width, "height": 800})
+        assert page.evaluate(OVERFLOW_JS) <= 0
+    page.get_by_role("button", name="Use docx").click()
+    page.get_by_text("Agents will be told to use docx").wait_for()
+    check_page(page)
+    assert errors == []

@@ -14,6 +14,14 @@ Everything runs on your computer. Nothing is uploaded, and no AI account is need
 
 ## Install
 
+**Ask your agent.** In Claude Code or Codex, in your project:
+
+```text
+Install Hard Decision in this project. Follow https://raw.githubusercontent.com/RaitonGG/hard-decision/main/INSTALL.md step by step, then tell me what you did.
+```
+
+Or do it yourself:
+
 You need Python 3.10 or newer, on macOS or Linux.
 
 ```bash

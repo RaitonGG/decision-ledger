@@ -978,7 +978,8 @@ Limit {self.cfg.max_upload_mb} MB.</p></div>
     # ------------------------------------------------------------ agents
     def _install_command(self) -> str:
         src = self.cfg.source_url
-        return f'pipx install "git+{src}"' if src.startswith("https://") else "pipx install hard-decision"
+        # From the repository this server names, so a changed copy installs its own source. Otherwise from ours.
+        return f'pipx install "git+{src if src.startswith("https://") else type(self.cfg).source_url}"'
 
     @route("GET", "/p/(?P<slug>[a-z0-9\\-]+)/agents")
     def agents_page(self, req, slug, new_token=""):

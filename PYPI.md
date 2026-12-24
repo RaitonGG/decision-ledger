@@ -28,7 +28,7 @@ You need Python 3.10 or newer, on macOS or Linux.
 pipx install hard-decision
 ```
 
-(or `pip install hard-decision` in a virtual environment). This installs the `hard-decision` command.
+(or `pip install hard-decision` in a virtual environment). This installs the `hard-decision` command. The package name is `hard-decision`; the `decision-ledger` package on PyPI is an unrelated project.
 
 ## Use
 

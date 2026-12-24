@@ -3,7 +3,7 @@ import json
 import subprocess
 import sys
 
-from hard_decision import config, integrations
+from hard_decision import cli, config, integrations
 
 
 def test_old_link_file_is_read_and_replaced_on_relink(tmp_path):
@@ -56,3 +56,19 @@ def test_old_managed_block_is_replaced(tmp_path):
     text = f.read_text()
     assert "decision-ledger:start" not in text and "hard-decision:start" in text and "- new decision" in text
     assert text.startswith("# Notes")
+
+
+def test_doctor_sees_a_setup_made_under_the_old_name(tmp_path, monkeypatch, capsys):
+    for var in ("HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME"):
+        monkeypatch.setenv(var, str(tmp_path / "home"))
+    repo = tmp_path / "shop"
+    (repo / ".claude").mkdir(parents=True)
+    (repo / ".decision-ledger.json").write_text(json.dumps({"project": "shop"}))
+    settings = repo / ".claude/settings.local.json"
+    settings.write_text(json.dumps({"hooks": {"SessionStart": [{"hooks": [
+        {"type": "command", "command": '"/x/python" -m decision_ledger hook claude'}]}]}}))
+    monkeypatch.chdir(repo)
+    cli.main(["--db", str(tmp_path / "l.sqlite3"), "doctor"])
+    out = capsys.readouterr().out
+    assert f"claude hook: {settings}" in out and "codex hook: not installed" in out
+    assert f"{repo / '.decision-ledger.json'} ->" in out

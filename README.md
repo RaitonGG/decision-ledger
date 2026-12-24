@@ -690,7 +690,7 @@ DL_REAL_CODEX=1 python -m pytest -q tests/test_real_integrations.py   # also run
 
 Results on 2026-12-19, macOS (Apple silicon), Python 3.13:
 
-- **Automated tests:** `python -m pytest -q` gives **166 passed, 2 skipped**. The skipped tests are the opt-in Codex checks.
+- **Automated tests:** `python -m pytest -q` gives **198 passed, 2 skipped**. The skipped tests are the opt-in Codex checks.
 - **Skills page:** checked against one real computer with 90 installed skills and real Claude Code and Codex session files, and the overlap detection against a catalogue of about 500 published plugin skills it was not tuned on. It has not been checked with real installed Claude Code plugins; that path is covered by tests with sample files.
 - **Project skills:** a skill was shared, committed and cloned into a fresh folder, and the real Claude Code and Codex programs both listed it there. This checks that they load it, not how well a skill written for one works in the other.
 - **Team-server connection and capture:** `hard-decision connect` was run against a local hosted-edition server, followed by the `SessionStart` and `SessionEnd` hook commands with a fixture transcript. The approved decisions were returned, two suggestions arrived on the server with the Stripe key and email address redacted, and the Connect section showed the computer as connected. This used hook input fed by hand; **it has not yet been run from a real Claude Code or Codex session against a team server.**

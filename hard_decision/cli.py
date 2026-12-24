@@ -5,6 +5,7 @@ import argparse
 import getpass
 import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -588,11 +589,13 @@ def cmd_doctor(args):
         print(f"Edition: {cfg.edition}; database: {args.db} ({'exists' if os.path.exists(args.db) else 'missing'})")
     for p in cfg.validate():
         print("Config problem:", p)
-    print("Link:", f"{link[0]}/{integrations.LINK_FILE} -> {link[1]}" if link else "this directory is not linked")
+    names = (integrations.LINK_FILE, integrations.LEGACY_LINK_FILE)
+    link_file = next((link[0] / n for n in names if (link[0] / n).is_file()), None) if link else None
+    print("Link:", f"{link_file} -> {link[1]}" if link else "this directory is not linked")
     root = str(link[0]) if link else os.getcwd()
     for agent, paths in (("claude", [integrations.claude_settings_path(root, s) for s in ("local", "project", "user")]),
                          ("codex", [integrations.codex_hooks_path(root, s) for s in ("project", "user")])):
-        hits = [str(p) for p in paths if p.is_file() and "hard_decision hook" in p.read_text()]
+        hits = [str(p) for p in paths if p.is_file() and re.search(r"(hard_decision|decision_ledger) hook\b", p.read_text())]
         print(f"{agent} hook:", ", ".join(hits) if hits else "not installed")
         checks = [str(p) for p in paths if p.is_file() and "hard_decision guard" in p.read_text()]
         print(f"{agent} rule checks:", ", ".join(checks) if checks else "not installed (run `hard-decision setup`)")

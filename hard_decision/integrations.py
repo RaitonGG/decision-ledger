@@ -226,7 +226,11 @@ def run_hook(agent: str, stdin_text: str, *, cfg=None) -> str:
     cwd = event.get("cwd") or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()
     source = event.get("source", "")
     try:
-        text, status = load_context_text(cwd, cfg=cfg)
+        from . import guard
+        note = guard.context_note(cwd, cfg=cfg)  # the enforced rules and the names of the vault's values
+        text, status = load_context_text(cwd, cfg=cfg, limit=core.CONTEXT_CHAR_LIMIT - len(note) - 2)
+        if text is not None and note:
+            text = text.rstrip() + "\n\n" + note
     except Exception as e:  # never break the agent session
         text, status = (f"Hard Decision: approved decisions could not be loaded ({e.__class__.__name__}).",
                         {"status": "error", "error": e.__class__.__name__})
@@ -398,16 +402,20 @@ def hook_command(agent: str) -> str:
     return base if importable else f'PYTHONPATH="{pkg_parent}" {base}'
 
 
-OUR_EVENTS = ("SessionStart", "SessionEnd", "PreCompact")
+OUR_EVENTS = ("SessionStart", "SessionEnd", "PreCompact", "PreToolUse", "Stop")
+# Claude Code's own file rules, as a second layer under the guard hook: they also cover searches and some shell reads.
+CLAUDE_DENY = ("Read(./.env)", "Read(./.env.local)", "Read(./.env.*.local)", "Read(./.env.development)",
+               "Read(./.env.production)", "Read(./.env.staging)", "Read(./.env.test)")
 
 
 def _is_ours(group: dict) -> bool:
-    return any(re.search(r"(hard_decision|decision_ledger) (hook|capture)\b", h.get("command") or "") for h in group.get("hooks", []))
+    return any(re.search(r"(hard_decision|decision_ledger) (hook|capture|guard)\b", h.get("command") or "") for h in group.get("hooks", []))
 
 
 def _merge_session_start(config: dict, agent: str) -> dict:
     hooks = config.setdefault("hooks", {})
     capture = hook_command(agent).replace(" hook ", " capture ")
+    guard = hook_command(agent).replace(" hook ", " guard ")
     wanted = {
         # No matcher: runs for every source (startup, resume, clear, compact; fork on Codex).
         "SessionStart": {"type": "command", "command": hook_command(agent), "timeout": 15,
@@ -415,11 +423,20 @@ def _merge_session_start(config: dict, agent: str) -> dict:
         # Both only start a background worker, and only for projects with capture switched on.
         "SessionEnd": {"type": "command", "command": capture, "timeout": 3},
         "PreCompact": {"type": "command", "command": capture, "timeout": 10},
+        # The hard rules (guard.py). No matcher: every tool call is checked. On Claude Code a hook that crashes
+        # or times out would let the call through unless onFailure says otherwise.
+        "PreToolUse": {"type": "command", "command": guard, "timeout": 20,
+                       **({"onFailure": "block"} if agent == "claude" else {})},
+        # Runs the project's must-pass commands, so it needs as long as a test run takes.
+        "Stop": {"type": "command", "command": guard, "timeout": 1800},
     }
     for event, hook in wanted.items():
         groups = [g for g in hooks.get(event, []) if not _is_ours(g)]
         groups.append({"hooks": [hook]})
         hooks[event] = groups
+    if agent == "claude":
+        deny = config.setdefault("permissions", {}).setdefault("deny", [])
+        deny += [r for r in CLAUDE_DENY if r not in deny]
     return config
 
 
@@ -432,6 +449,13 @@ def _remove_ours(config: dict) -> dict:
                 del hooks[event]
     if not hooks and "hooks" in config:
         del config["hooks"]
+    perms = config.get("permissions")
+    if isinstance(perms, dict) and isinstance(perms.get("deny"), list):
+        perms["deny"] = [r for r in perms["deny"] if r not in CLAUDE_DENY]
+        if not perms["deny"]:
+            del perms["deny"]
+        if not perms:
+            del config["permissions"]
     return config
 
 

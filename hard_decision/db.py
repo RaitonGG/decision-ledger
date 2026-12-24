@@ -7,7 +7,7 @@ import sqlite3
 import time
 from pathlib import Path
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -207,6 +207,22 @@ CREATE TABLE IF NOT EXISTS skill_choices (
 """
 SCHEMA += SKILL_TABLES
 
+# v5: rules that code checks before an agent's tool call runs, or before it may finish (see guard.py).
+RULE_TABLES = """
+CREATE TABLE IF NOT EXISTS rules (
+  id INTEGER PRIMARY KEY,
+  project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK (kind IN ('no-command','no-read','no-edit','must-pass')),
+  pattern TEXT NOT NULL,
+  reason TEXT NOT NULL DEFAULT '',
+  decision_id INTEGER REFERENCES decisions(id) ON DELETE SET NULL,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  created_by INTEGER,
+  created_at INTEGER NOT NULL
+);
+"""
+SCHEMA += RULE_TABLES
+
 
 class LegacyDatabase(Exception):
     pass
@@ -262,6 +278,9 @@ def migrate_db(db: sqlite3.Connection, path: str, legacy_project: str | None = N
             db.execute("ALTER TABLE projects ADD COLUMN auto_capture INTEGER NOT NULL DEFAULT 0")
         if 0 < version < 4:
             for stmt in _split(SKILL_TABLES):
+                db.execute(stmt)
+        if 0 < version < 5:
+            for stmt in _split(RULE_TABLES):
                 db.execute(stmt)
         db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
         db.execute("COMMIT")

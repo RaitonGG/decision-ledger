@@ -240,6 +240,47 @@ From then on:
 
 A token made by a contributor, reviewer or maintainer can read approved decisions and submit suggestions; a viewer's token can only read. No token can approve, edit or delete. `hard-decision sync push` sends local decisions to the server; they arrive there as **pending**, not approved. The older step-by-step commands (`login`, `link --server`, `install`) still work.
 
+## Hard rules and the vault
+
+Approved decisions are text: the agent reads them and may still ignore them. A **rule** is different. Code checks it before the agent's action runs, through the `PreToolUse` and `Stop` hooks that `hard-decision setup` installs.
+
+```bash
+hard-decision rule add no-command 'git push.*--force' --why "History on main is never rewritten"
+hard-decision rule add no-edit 'migrations/*.sql' --decision 12
+hard-decision rule add no-read 'keys'
+hard-decision rule add must-pass 'pytest -q'
+hard-decision rule list
+hard-decision rule test 'git push --force origin main'
+hard-decision rule log
+```
+
+| Kind | What is checked |
+|---|---|
+| `no-command` | A shell command that matches the regular expression is refused. |
+| `no-read` | Files matching the pattern cannot be read or changed. |
+| `no-edit` | Files matching the pattern can be read but not changed. |
+| `must-pass` | The agent cannot finish its turn while the command fails. After three failed attempts in a row it may stop, and you are told the check still fails. The command is skipped when nothing in the git working tree changed since it last passed. |
+
+`--decision` links a rule to an approved decision, and the agent sees that decision when the rule stops it. Only a person can add, switch off or remove rules: the same hook refuses those commands, and edits to the hook settings and the ledger, when an agent tries them.
+
+**The vault** holds values the agent may use but not read.
+
+```bash
+hard-decision vault set STRIPE_KEY          # you are asked for the value; it is not shown
+hard-decision vault set CARD_NUMBER --everywhere
+hard-decision vault list                    # names only
+hard-decision vault run -- npm test         # the agent runs this
+```
+
+`vault run` gives the command the values as environment variables and replaces them in its output with `[vault:NAME]`, including their base64, hex and URL-encoded forms. A project's `.env` files are part of the vault where they are: the agent cannot open `.env`, `.env.local`, `.env.production` and so on (templates such as `.env.example` stay readable), and `vault run` passes the values of `.env` and `.env.local` and hides the values of all of them. `must-pass` commands get the same values.
+
+**Limits, stated plainly:**
+
+- File tools name the file they touch, so those checks are exact. Shell commands are checked by reading the command text. A command that builds a file name while it runs, or changes files without naming them (`git checkout .`), is not caught. On Claude Code, `setup` also adds `permissions.deny` rules for `.env` files as a second layer; turning on its sandbox adds a third.
+- A command run through `vault run` holds the real values. One written to disguise a value (reversed, or one character per line) gets past the output filter. The vault file is readable by your user account and is not encrypted. To stop a determined agent, run it under a separate account or in a sandbox.
+- Rules live in local ledgers. A folder linked to a team server gets the always-on protections and the vault, not project rules.
+- If the rules cannot be loaded, tool calls are refused rather than let through. Codex describes its tool hooks as a guardrail, not a complete boundary.
+
 ## Importing conversations and finding decisions
 
 There are two ways conversations are scanned, and both are under your control:

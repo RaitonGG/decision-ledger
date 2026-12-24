@@ -40,7 +40,7 @@ def test_setup_creates_project_links_folder_installs_hooks_and_turns_capture_on(
     claude = json.loads((repo / ".claude" / "settings.local.json").read_text())["hooks"]
     codex = json.loads((integrations.codex_hooks_path(str(repo), "user")).read_text())["hooks"]
     for hooks in (claude, codex):
-        assert set(hooks) == {"SessionStart", "SessionEnd", "PreCompact"}
+        assert set(hooks) == {"SessionStart", "SessionEnd", "PreCompact", "PreToolUse", "Stop"}
         assert "hard_decision capture" in hooks["SessionEnd"][0]["hooks"][0]["command"]
         assert "hard_decision hook" in hooks["SessionStart"][0]["hooks"][0]["command"]
     assert "SUGGESTIONS" in out and "Nothing is sent anywhere" in out
@@ -205,7 +205,7 @@ def test_connect_command_links_folder_to_a_team_server(folder, server, capsys):
     link = json.loads((repo / ".hard-decision.json").read_text())
     assert link == {"project": "shop-api", "server": url}
     hooks = json.loads((repo / ".claude" / "settings.local.json").read_text())["hooks"]
-    assert set(hooks) == {"SessionStart", "SessionEnd", "PreCompact"}
+    assert set(hooks) == {"SessionStart", "SessionEnd", "PreCompact", "PreToolUse", "Stop"}
     assert integrations._token_for(url, "shop-api") == tokens["write"] and integrations._token_for(url) is None
     # The SessionStart hook now reads approved decisions from the server.
     d = core.create_decision(con, actor, p, "Use PostgreSQL 16 for the main database", source={"label": "kickoff"})

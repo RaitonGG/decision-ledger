@@ -243,6 +243,108 @@ def cmd_skills(args):
     print("\nPick one in the app, on the project's Skills page." if o["groups"] else "No overlapping skills found.")
 
 
+def _person_only(what: str):
+    from . import guard
+    if guard.run_by_agent():
+        sys.exit(f"error: {what} is for the person only. Ask them to run it in their own terminal.")
+
+
+def _vault_root() -> str:
+    link = integrations.find_link(os.getcwd())
+    return str(link[0]) if link else os.getcwd()
+
+
+def cmd_rule(args):
+    from . import guard
+    if args.action == "log":
+        runs = guard.recent_blocks(args.n)
+        print("Recent refusals:" if runs else "Nothing has been refused yet.")
+        for r in runs:
+            print(f"  {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(r['at']))} {r['agent']} {r['result']} "
+                  f"by {r['rule']}: {r['what']}")
+        return
+    if args.action == "test":
+        scope = guard.load_scope(os.getcwd())
+        if not scope:
+            sys.exit("This folder is not linked to a project. Run `hard-decision setup` first.")
+        if args.file:
+            v = guard.check_path(scope, args.what, os.getcwd(), write=args.write)
+        else:
+            v = guard.check_command(scope, args.what, os.getcwd())
+        print(f"BLOCKED by {v.rule.label}\n  {v.message}" if v else "Allowed: no rule refuses this.")
+        return
+    db = _open(args); a = _actor(db, args); p = _project(db, a, args, create=False)
+    if args.action == "list":
+        rules = guard.list_rules(db, a, p)
+        print(f"{len(rules)} rule(s) for \"{p['name']}\", checked by code before the agent acts:" if rules
+              else f"No rules for \"{p['name']}\" yet. Example: hard-decision rule add no-command 'git push.*--force'")
+        for r in rules:
+            print(f"  #{r.id} [{r.kind}]{'' if r.enabled else ' (off)'} {r.pattern}"
+                  + (f"  - {r.reason}" if r.reason else "") + (f"  (decision #{r.decision_id})" if r.decision_id else ""))
+        print("Always on: .env files and the vault cannot be read; hook settings and the ledger cannot be changed.")
+        return
+    _person_only("Changing rules")
+    if args.action == "add":
+        rid = guard.add_rule(db, a, p, args.kind, args.pattern, reason=args.why or "", decision_id=args.decision)
+        print(f"Added rule #{rid}: {guard.describe(guard.Rule(rid, args.kind, args.pattern, args.why or ''))}")
+        root = _vault_root()
+        if not any("hard_decision guard" in f.read_text() for f in
+                   (integrations.claude_settings_path(root, "local"), integrations.claude_settings_path(root, "project"),
+                    integrations.claude_settings_path(root, "user"), integrations.codex_hooks_path(root, "project"),
+                    integrations.codex_hooks_path(root, "user")) if f.is_file()):
+            print("Nothing checks it yet: run `hard-decision setup` in the project folder to add the checking hooks.")
+    elif args.action in ("on", "off"):
+        guard.set_enabled(db, a, p, args.id, args.action == "on")
+        print(f"Rule #{args.id} is {args.action}.")
+    else:
+        guard.remove_rule(db, a, p, args.id)
+        print(f"Removed rule #{args.id}.")
+
+
+def cmd_vault(args):
+    from . import guard, vault
+    root = _vault_root()
+    if args.action == "list":
+        names = vault.names(root)
+        print("Values the agent can use through `hard-decision vault run -- <command>` (names only):" if names
+              else "The vault is empty and this folder has no .env file. Add a value: hard-decision vault set NAME")
+        for name, where in names:
+            print(f"  {name}  ({where})")
+        return
+    if args.action == "run":
+        cmd = args.cmd[1:] if args.cmd[:1] == ["--"] else args.cmd
+        if not cmd:
+            sys.exit("Give the command to run, for example: hard-decision vault run -- npm test")
+        only = [n.strip() for n in (args.only or "").split(",") if n.strip()] or None
+        sys.exit(vault.run(root, cmd, only=only, env_files_extra=args.env_file or None))
+    _person_only("Showing or changing vault values")
+    scope = None if args.everywhere else root
+    try:
+        if args.action == "set":
+            vault.check_name(args.name)
+            value = sys.stdin.read().rstrip("\n") if args.stdin else getpass.getpass(f"Value for {args.name} (hidden): ")
+            vault.set_value(scope, args.name, value)
+            print(f"Saved {args.name} for {'every folder' if args.everywhere else root}. It is kept in {vault.store_path()}.")
+            if len(value) < vault.MIN_MASK:
+                print(f"Note: it is shorter than {vault.MIN_MASK} characters, so it cannot be hidden in command output.")
+        elif args.action == "rm":
+            print(f"Removed {args.name}." if vault.remove(scope, args.name) else f"There is no {args.name} here.")
+        else:  # show
+            if not (sys.stdin.isatty() and sys.stdout.isatty()):
+                sys.exit("error: vault show prints a secret, so it only runs in a terminal a person is typing in.")
+            hit = [e for e in vault.entries(root) if e["name"] == args.name]
+            print(hit[-1]["value"] if hit else f"There is no {args.name} here.")
+    except (ValueError, RuntimeError) as e:
+        sys.exit(f"error: {e}")
+
+
+def cmd_guard(args):
+    from . import guard
+    out = guard.run_guard(args.agent, sys.stdin.read())
+    if out:
+        sys.stdout.write(out + "\n")
+
+
 def cmd_uninstall(args):
     path = integrations.uninstall(args.agent, args.root or os.getcwd(), args.scope)
     print(f"Removed Hard Decision hook from {path} (if present).")
@@ -313,6 +415,8 @@ def cmd_setup(args):
         print("    and adds sentences that look like decisions as SUGGESTIONS. Nothing is sent anywhere.")
         print("    Suggestions reach the agent only after you approve them. Turn this off in the project settings,")
         print("    or run setup again with --no-capture.")
+    print("  - Rules you add with `hard-decision rule add` are checked by code before the agent acts, and .env files")
+    print("    are kept from it: it uses their values through `hard-decision vault run -- <command>`.")
     if "claude" in agents:
         print("  - Claude Code may ask you once to review the new hooks (/hooks).")
     if "codex" in agents:
@@ -490,6 +594,8 @@ def cmd_doctor(args):
                          ("codex", [integrations.codex_hooks_path(root, s) for s in ("project", "user")])):
         hits = [str(p) for p in paths if p.is_file() and "hard_decision hook" in p.read_text()]
         print(f"{agent} hook:", ", ".join(hits) if hits else "not installed")
+        checks = [str(p) for p in paths if p.is_file() and "hard_decision guard" in p.read_text()]
+        print(f"{agent} rule checks:", ", ".join(checks) if checks else "not installed (run `hard-decision setup`)")
     runs = integrations.last_hook_runs(5)
     print("Recent hook runs:" if runs else "No hook runs recorded yet.")
     for r in runs:
@@ -563,6 +669,35 @@ def build_parser(default_db: str) -> argparse.ArgumentParser:
     s.add_argument("--scan", action="store_true", help="first count skill use in this folder's past sessions")
     s.add_argument("--share", metavar="SKILL", help="copy a skill into this project for Codex and Claude Code, to commit with git")
     s.set_defaults(fn=cmd_skills)
+    s = sub.add_parser("rule", help="rules that code checks before the agent acts (it cannot ignore them)")
+    rs = s.add_subparsers(dest="action", required=True)
+    r = rs.add_parser("add", help="add a rule"); r.add_argument("kind", choices=["no-command", "no-read", "no-edit", "must-pass"])
+    r.add_argument("pattern", help="no-command: a regular expression; no-read/no-edit: a file pattern like secrets/** ; "
+                                   "must-pass: a command like 'pytest -q'")
+    r.add_argument("--why", help="shown to the agent when the rule stops it")
+    r.add_argument("--decision", type=int, help="the approved decision this rule enforces")
+    rs.add_parser("list", help="show the project's rules")
+    for name in ("on", "off", "rm"):
+        r = rs.add_parser(name); r.add_argument("id", type=int)
+    r = rs.add_parser("test", help="say whether a command (or, with --file, a file) would be refused here")
+    r.add_argument("what"); r.add_argument("--file", action="store_true"); r.add_argument("--write", action="store_true")
+    r = rs.add_parser("log", help="what was refused recently"); r.add_argument("-n", type=int, default=20)
+    s.set_defaults(fn=cmd_rule)
+    s = sub.add_parser("vault", help="values the agent can use but not read (API keys, cards, .env files)")
+    vs = s.add_subparsers(dest="action", required=True)
+    v = vs.add_parser("set", help="store a value; you are asked for it, so it never appears on screen or in history")
+    v.add_argument("name"); v.add_argument("--everywhere", action="store_true", help="for every folder, not only this one")
+    v.add_argument("--stdin", action="store_true", help="read the value from standard input")
+    vs.add_parser("list", help="names only")
+    v = vs.add_parser("run", help="run a command with the values as environment variables; they are hidden in its output")
+    v.add_argument("--only", help="comma-separated names to pass (default: all)")
+    v.add_argument("--env-file", action="append", help="also pass the values of this .env file")
+    v.add_argument("cmd", nargs=argparse.REMAINDER)
+    for name in ("show", "rm"):
+        v = vs.add_parser(name); v.add_argument("name"); v.add_argument("--everywhere", action="store_true")
+    s.set_defaults(fn=cmd_vault)
+    s = sub.add_parser("guard", help="PreToolUse/Stop hook entry point (reads JSON on stdin)")
+    s.add_argument("agent", choices=["claude", "codex"]); s.set_defaults(fn=cmd_guard)
     s = sub.add_parser("migrate-legacy", help="copy a v1 .decision-ledger.sqlite3 into this ledger"); s.add_argument("file")
     s.set_defaults(fn=cmd_migrate_legacy)
     s = sub.add_parser("backup"); s.add_argument("--out"); s.set_defaults(fn=cmd_backup)

@@ -72,7 +72,8 @@ def test_install_merges_and_is_idempotent(tmp_path):
     integrations.install("claude", str(tmp_path), "local")
     integrations.install("claude", str(tmp_path), "local")
     data = json.loads(settings.read_text())
-    assert data["permissions"] == {"allow": ["Bash(ls)"]} and data["hooks"]["Stop"] == [{"hooks": [other]}]
+    assert data["permissions"]["allow"] == ["Bash(ls)"] and "Read(./.env)" in data["permissions"]["deny"]
+    assert data["hooks"]["Stop"][0] == {"hooks": [other]} and len(data["hooks"]["Stop"]) == 2  # theirs kept, ours added once
     groups = data["hooks"]["SessionStart"]
     ours = [g for g in groups if "hard_decision hook claude" in g["hooks"][0]["command"]]
     assert len(groups) == 2 and len(ours) == 1 and "matcher" not in ours[0]  # all sources incl. compact
@@ -80,6 +81,7 @@ def test_install_merges_and_is_idempotent(tmp_path):
     integrations.uninstall("claude", str(tmp_path), "local")
     data = json.loads(settings.read_text())
     assert data["hooks"]["SessionStart"] == [{"matcher": "startup", "hooks": [other]}]
+    assert data["hooks"]["Stop"] == [{"hooks": [other]}] and data["permissions"] == {"allow": ["Bash(ls)"]}
 
 
 def test_codex_install_sets_context_limit(tmp_path):

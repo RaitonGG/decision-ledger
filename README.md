@@ -60,18 +60,18 @@ You need Python 3.10 or newer (tested on 3.13 and 3.14). The core has no depende
 **1. Install:**
 
 ```bash
-pipx install "git+https://github.com/RaitonGG/hard-decision"
+pipx install hard-decision
 ```
 
 [pipx](https://pipx.pypa.io/) installs a Python program in its own folder and puts its command on your `PATH` (on macOS: `brew install pipx`, then `pipx ensurepath`). Without pipx:
 
 ```bash
-python3 -m venv ~/.hard-decision && ~/.hard-decision/bin/pip install "git+https://github.com/RaitonGG/hard-decision"
+python3 -m venv ~/.hard-decision && ~/.hard-decision/bin/pip install hard-decision
 ```
 
-Then use `~/.hard-decision/bin/hard-decision`, or add `~/.hard-decision/bin` to your `PATH`. From a checkout, `pip install .` works too.
+Then use `~/.hard-decision/bin/hard-decision`, or add `~/.hard-decision/bin` to your `PATH`. From a checkout, `pip install .` works too. The package on PyPI is [`hard-decision`](https://pypi.org/project/hard-decision/); `decision-ledger` there is an unrelated project.
 
-**Where the `hard-decision` command comes from:** the package declares a command-line entry point in `pyproject.toml`. Installing it writes a small launcher called `hard-decision` into the install's `bin` folder. Once that folder is on your `PATH`, the command works in any terminal. Update with `pipx upgrade hard-decision` (or the same `pip install` command with `--upgrade`).
+**Where the `hard-decision` command comes from:** the package declares a command-line entry point in `pyproject.toml`. Installing it writes a small launcher called `hard-decision` into the install's `bin` folder. Once that folder is on your `PATH`, the command works in any terminal. Update with `pipx upgrade hard-decision` (or `~/.hard-decision/bin/pip install --upgrade hard-decision`).
 
 **2. Set up the code folder you work on with Claude Code or Codex:**
 
@@ -224,7 +224,7 @@ The server, whether self-hosted or the hosted edition, holds the decisions, the 
 Nothing goes in a `.env` file. Each developer connects their code folder once:
 
 1. Open the project's **Connect** section and press **Create token**. The token is shown once.
-2. Install the command-line tool (`pipx install "git+https://github.com/RaitonGG/hard-decision"`, see [Quick start](#quick-start-local)), then run this in the code folder and paste the token when asked:
+2. Install the command-line tool (`pipx install hard-decision`, see [Quick start](#quick-start-local)), then run this in the code folder and paste the token when asked:
 
 ```bash
 hard-decision connect https://ledger.example.com/p/checkout-service

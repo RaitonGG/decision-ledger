@@ -34,16 +34,18 @@ If either prints a path, the tool is installed: go to step 3 and use that path w
 Otherwise install it with the first of these that exists on the computer:
 
 ```bash
-uv tool install "git+https://github.com/RaitonGG/hard-decision"
+uv tool install hard-decision
 ```
 
 ```bash
-pipx install "git+https://github.com/RaitonGG/hard-decision"
+pipx install hard-decision
 ```
 
 ```bash
-python3 -m venv ~/.hard-decision && ~/.hard-decision/bin/pip install "git+https://github.com/RaitonGG/hard-decision"
+python3 -m venv ~/.hard-decision && ~/.hard-decision/bin/pip install hard-decision
 ```
+
+The package name on PyPI is exactly `hard-decision`. Do not install `decision-ledger`: that is an unrelated project.
 
 After the third one the command is `~/.hard-decision/bin/hard-decision`; use that full path in the steps below. Do not
 edit the user's shell profile to change `PATH`.
